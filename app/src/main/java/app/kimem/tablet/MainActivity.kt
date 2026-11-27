@@ -31,7 +31,8 @@ class MainActivity : Activity() {
     lateinit var bundles: Bundles
     lateinit var updater: Updater
     lateinit var discovery: Discovery
-    lateinit var client: LanClient
+    lateinit var nearby: Nearby
+    lateinit var link: Link
     var server: LanServer? = null
     private lateinit var web: WebView
     private val main = Handler(Looper.getMainLooper())
@@ -44,7 +45,8 @@ class MainActivity : Activity() {
         bundles.choose()
         updater = Updater(this, bundles, ::emit)
         discovery = Discovery(this, ::emit)
-        client = LanClient(::emit)
+        nearby = Nearby(this)
+        link = Link(nearby, ::emit)
 
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         web = WebView(this).apply {
@@ -70,6 +72,7 @@ class MainActivity : Activity() {
                 override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                     // A fresh page has no connections: let the staff tablets reconnect to it.
                     server?.closeAll()
+                    if (server != null) nearby.stopAll()
                 }
             }
         }
@@ -79,9 +82,7 @@ class MainActivity : Activity() {
         armWatchdog()
         updater.start()
 
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
+        askPermissions()
     }
 
     /** Native → web app: one JSON event (see NativeEvent in tablet/src/net/native.ts). */
@@ -115,12 +116,42 @@ class MainActivity : Activity() {
             server = LanServer(LanServer.PORT, ::emit).also { it.start() }
         }
         discovery.announce(id, name, LanServer.PORT)
+        // Direct too, for when the router is off: staff tablets switch to it by themselves.
+        nearby.advertise(id, object : Nearby.Listener {
+            override fun opened(endpoint: String) {
+                emit(JSONObject().put("t", "hub-open").put("conn", DIRECT + endpoint).put("via", "direct"))
+            }
+            override fun message(endpoint: String, text: String) {
+                emit(JSONObject().put("t", "hub-msg").put("conn", DIRECT + endpoint).put("data", text))
+            }
+            override fun closed(endpoint: String) {
+                emit(JSONObject().put("t", "hub-close").put("conn", DIRECT + endpoint))
+            }
+        })
         KeepAliveService.start(this, hub = true)
     }
 
-    fun connect(host: String, port: Int) {
-        client.connect(host, port)
+    fun hubSend(conn: String, text: String) {
+        if (conn.startsWith(DIRECT)) nearby.send(conn.removePrefix(DIRECT), text) else server?.send(conn, text)
+    }
+
+    fun hubClose(conn: String) {
+        if (conn.startsWith(DIRECT)) nearby.disconnect(conn.removePrefix(DIRECT)) else server?.close(conn)
+    }
+
+    fun connect(hub: String, host: String, port: Int) {
+        link.connect(hub, host, port)
         KeepAliveService.start(this, hub = false)
+    }
+
+    /** Notifications ("Kimem is running") and what Direct needs: Bluetooth and nearby Wi-Fi, or location on older Androids. */
+    private fun askPermissions() {
+        val want = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= 33) want += listOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.NEARBY_WIFI_DEVICES)
+        if (Build.VERSION.SDK_INT >= 31) want += listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_CONNECT)
+        if (Build.VERSION.SDK_INT <= 32) want += Manifest.permission.ACCESS_FINE_LOCATION
+        val missing = want.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
     }
 
     fun keepAwake(on: Boolean) {
@@ -169,6 +200,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         discovery.stop()
+        nearby.stopAll()
         runCatching { server?.stop(500) }
         web.destroy()
         super.onDestroy()
@@ -178,5 +210,6 @@ class MainActivity : Activity() {
         const val TAG = "Kimem"
         const val HOST = "appassets.androidplatform.net"
         const val START = "https://$HOST/index.html"
+        const val DIRECT = "n:"
     }
 }

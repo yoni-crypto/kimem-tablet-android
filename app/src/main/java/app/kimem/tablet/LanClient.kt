@@ -7,7 +7,6 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
@@ -15,7 +14,13 @@ import java.util.concurrent.TimeUnit
  * tablet restarting) it tries again by itself, every few seconds; the web app keeps working from its
  * own copy meanwhile and sends its outbox when it's back.
  */
-class LanClient(private val emit: (JSONObject) -> Unit) {
+class LanClient(private val listener: Listener) {
+    interface Listener {
+        fun up()
+        fun down()
+        fun message(text: String)
+    }
+
     private val http = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
         // Notice a main tablet that vanished without closing.
@@ -33,7 +38,7 @@ class LanClient(private val emit: (JSONObject) -> Unit) {
         val url = "ws://$host:$port/"
         if (url == target && socket != null) {
             // Same main tablet: the page may have reloaded and needs to hear the state again.
-            if (open) emit(JSONObject().put("t", "peer-state").put("up", true))
+            if (open) listener.up()
             return
         }
         target = url
@@ -41,6 +46,8 @@ class LanClient(private val emit: (JSONObject) -> Unit) {
         attempt = 0
         dial()
     }
+
+    val isOpen get() = open
 
     @Synchronized
     fun send(text: String) {
@@ -58,11 +65,11 @@ class LanClient(private val emit: (JSONObject) -> Unit) {
                     open = true
                     attempt = 0
                 }
-                emit(JSONObject().put("t", "peer-state").put("up", true).put("addr", url))
+                listener.up()
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (gen == generation) emit(JSONObject().put("t", "peer-msg").put("data", text))
+                if (gen == generation) listener.message(text)
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -90,7 +97,7 @@ class LanClient(private val emit: (JSONObject) -> Unit) {
             // 1 s, 2 s, then every 4 s.
             delay = longArrayOf(1000, 2000, 4000)[minOf(attempt++, 2)]
         }
-        if (was) emit(JSONObject().put("t", "peer-state").put("up", false))
+        if (was) listener.down()
         main.postDelayed({
             synchronized(this) { if (gen == generation && socket == null) dial() }
         }, delay)

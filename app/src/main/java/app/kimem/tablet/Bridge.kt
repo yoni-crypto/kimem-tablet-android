@@ -40,6 +40,7 @@ class Bridge(private val activity: MainActivity) {
             .put("charging", plugged)
             .put("ip", ip() ?: JSONObject.NULL)
             .put("pending", pending)
+            .put("direct", activity.nearby.available)
             .toString()
     }
 
@@ -50,14 +51,10 @@ class Bridge(private val activity: MainActivity) {
     fun listen(id: String, name: String) = activity.runOnUiThread { activity.listen(id, name) }
 
     @JavascriptInterface
-    fun hubSend(conn: String, text: String) {
-        activity.server?.send(conn, text)
-    }
+    fun hubSend(conn: String, text: String) = activity.hubSend(conn, text)
 
     @JavascriptInterface
-    fun hubClose(conn: String) {
-        activity.server?.close(conn)
-    }
+    fun hubClose(conn: String) = activity.hubClose(conn)
 
     @JavascriptInterface
     fun discover(on: Boolean) {
@@ -65,11 +62,11 @@ class Bridge(private val activity: MainActivity) {
     }
 
     @JavascriptInterface
-    fun connect(host: String, port: Int) = activity.runOnUiThread { activity.connect(host, port) }
+    fun connect(hub: String, host: String, port: Int) = activity.runOnUiThread { activity.connect(hub, host, port) }
 
     @JavascriptInterface
     fun peerSend(text: String) {
-        activity.client.send(text)
+        activity.link.send(text)
     }
 
     @JavascriptInterface
