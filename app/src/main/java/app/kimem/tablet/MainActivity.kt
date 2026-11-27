@@ -15,6 +15,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -69,6 +70,22 @@ class MainActivity : Activity() {
                     return true
                 }
 
+                /**
+                 * The web engine crashed (most often out of memory while the main tablet's database
+                 * starts). Without this Android closes the whole app. Start the screen again; after
+                 * two crashes in five minutes the app opens with ?crashed=N so it can explain and
+                 * offer another way (use as a staff tablet).
+                 */
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    Log.w(TAG, "web engine gone, crashed=${detail.didCrash()}")
+                    val prefs = getSharedPreferences("app", MODE_PRIVATE)
+                    val now = System.currentTimeMillis()
+                    val recent = if (now - prefs.getLong("goneAt", 0) < 5 * 60_000) prefs.getInt("gone", 0) + 1 else 1
+                    prefs.edit().putInt("gone", recent).putLong("goneAt", now).apply()
+                    main.post { if (!isDestroyed) recreate() }
+                    return true
+                }
+
                 override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                     // A fresh page has no connections: let the staff tablets reconnect to it.
                     server?.closeAll()
@@ -78,7 +95,9 @@ class MainActivity : Activity() {
         }
         setContentView(web)
         immersive()
-        web.loadUrl(START)
+        val prefs = getSharedPreferences("app", MODE_PRIVATE)
+        val gone = if (System.currentTimeMillis() - prefs.getLong("goneAt", 0) < 5 * 60_000) prefs.getInt("gone", 0) else 0
+        web.loadUrl(if (gone > 0) "$START?crashed=$gone" else START)
         armWatchdog()
         updater.start()
 

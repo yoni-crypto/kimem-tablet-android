@@ -32,7 +32,8 @@
         android:supportsRtl="true"
         android:theme="@style/Kimem"
         android:usesCleartextTraffic="false"
-        android:hardwareAccelerated="true">
+        android:hardwareAccelerated="true"
+        android:largeHeap="true">
 
         <activity
             android:name=".MainActivity"
