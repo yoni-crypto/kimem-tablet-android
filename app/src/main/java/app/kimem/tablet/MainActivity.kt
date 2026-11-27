@@ -1,0 +1,182 @@
+package app.kimem.tablet
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.util.Log
+import android.view.View
+import android.view.WindowManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.core.content.FileProvider
+import org.json.JSONObject
+
+/**
+ * The whole screen is the web app (tablet/src/app), served from inside the APK or from a newer signed
+ * bundle (Bundles). This class only wires Android's parts to it: the Wi-Fi server or client, finding
+ * the main tablet, staying awake, updates.
+ */
+class MainActivity : Activity() {
+    lateinit var bundles: Bundles
+    lateinit var updater: Updater
+    lateinit var discovery: Discovery
+    lateinit var client: LanClient
+    var server: LanServer? = null
+    private lateinit var web: WebView
+    private val main = Handler(Looper.getMainLooper())
+    private var watchdog: Runnable? = null
+
+    @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        bundles = Bundles(this)
+        bundles.choose()
+        updater = Updater(this, bundles, ::emit)
+        discovery = Discovery(this, ::emit)
+        client = LanClient(::emit)
+
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        web = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.textZoom = 100
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addJavascriptInterface(Bridge(this@MainActivity), "KimemNative")
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? =
+                    if (req.url.host == HOST) bundles.open(req.url.path ?: "/") else null
+
+                override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
+                    if (req.url.host == HOST) return false
+                    // Links out (kimem.app pages) open in the browser, not over the app.
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, req.url)) }
+                    return true
+                }
+
+                override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                    // A fresh page has no connections: let the staff tablets reconnect to it.
+                    server?.closeAll()
+                }
+            }
+        }
+        setContentView(web)
+        immersive()
+        web.loadUrl(START)
+        armWatchdog()
+        updater.start()
+
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+    }
+
+    /** Native → web app: one JSON event (see NativeEvent in tablet/src/net/native.ts). */
+    fun emit(e: JSONObject) {
+        val js = "window.__kimemNative&&window.__kimemNative(${JSONObject.quote(e.toString())})"
+        main.post { if (!isDestroyed) web.evaluateJavascript(js, null) }
+    }
+
+    /** A new bundle has 90 seconds to say it started (Bundles.ready); otherwise go back to the last good one. */
+    private fun armWatchdog() {
+        watchdog?.let { main.removeCallbacks(it) }
+        if (bundles.serving == 0 || bundles.serving != bundles.pending) return
+        val w = Runnable {
+            Log.w(TAG, "bundle ${bundles.serving} didn't start in time")
+            bundles.choose() // counts the failed try; after two it goes back
+            web.loadUrl(START)
+            armWatchdog()
+        }
+        watchdog = w
+        main.postDelayed(w, 90_000)
+    }
+
+    fun started() {
+        watchdog?.let { main.removeCallbacks(it) }
+        bundles.ready()
+        getSharedPreferences("app", MODE_PRIVATE).edit().putBoolean("started", true).apply()
+    }
+
+    fun listen(id: String, name: String) {
+        if (server == null) {
+            server = LanServer(LanServer.PORT, ::emit).also { it.start() }
+        }
+        discovery.announce(id, name, LanServer.PORT)
+        KeepAliveService.start(this, hub = true)
+    }
+
+    fun connect(host: String, port: Int) {
+        client.connect(host, port)
+        KeepAliveService.start(this, hub = false)
+    }
+
+    fun keepAwake(on: Boolean) {
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    /** The web app chose a quiet moment: restart it on the new bundle. */
+    fun applyUpdate() {
+        if (bundles.pending == 0 || bundles.pending == bundles.serving) return
+        bundles.choose()
+        web.loadUrl(START)
+        armWatchdog()
+    }
+
+    fun installApk() {
+        if (updater.pendingApk == 0) return
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            // Android asks once: "Allow from this source".
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            return
+        }
+        val uri = FileProvider.getUriForFile(this, "$packageName.files", updater.apkFile)
+        startActivity(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+
+    private fun immersive() {
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) immersive()
+    }
+
+    @Deprecated("Back is the web app's: it closes a dialog or goes back a screen; it never leaves Kimem.")
+    override fun onBackPressed() {
+        emit(JSONObject().put("t", "back"))
+    }
+
+    override fun onDestroy() {
+        discovery.stop()
+        runCatching { server?.stop(500) }
+        web.destroy()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val TAG = "Kimem"
+        const val HOST = "appassets.androidplatform.net"
+        const val START = "https://$HOST/index.html"
+    }
+}

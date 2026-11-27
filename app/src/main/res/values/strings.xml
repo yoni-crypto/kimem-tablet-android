@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kimem</string>
+    <string name="running">Kimem is running</string>
+    <string name="running_hub">Main tablet: staff tablets connect to this one.</string>
+    <string name="running_peer">Connected to the main tablet when it\'s in reach.</string>
+    <string name="channel">Kimem running</string>
+</resources>
