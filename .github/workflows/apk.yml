@@ -52,13 +52,20 @@ jobs:
         env:
           KIMEM_KEYSTORE_PASSWORD: ${{ secrets.TABLET_KEYSTORE_PASSWORD }}
         run: |
-          gradle --no-daemon assembleRelease
+          gradle --no-daemon assembleRelease assembleDebug
           cp app/build/outputs/apk/release/app-release.apk "kimem-tablet-$KIMEM_VERSION.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "kimem-tablet-debug-$KIMEM_VERSION.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: kimem-tablet-${{ env.KIMEM_VERSION }}
-          path: kimem-tablet-*.apk
+          path: kimem-tablet-[0-9]*.apk
+
+      # Inspectable build for testing on a real tablet (installs as app.kimem.tablet.debug). Not released.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kimem-tablet-debug-${{ env.KIMEM_VERSION }}
+          path: kimem-tablet-debug-*.apk
 
       - name: Release
         if: env.KIMEM_KEYSTORE != ''

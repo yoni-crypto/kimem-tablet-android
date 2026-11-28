@@ -37,6 +37,12 @@ android {
     }
 
     buildTypes {
+        // Testing on a real tablet: its screen can be inspected from a laptop (chrome://inspect over adb).
+        // Installs next to the real app; never published.
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
