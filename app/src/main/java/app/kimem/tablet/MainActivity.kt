@@ -108,7 +108,7 @@ class MainActivity : Activity() {
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
-            val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
             v.setPadding(b.left, b.top, b.right, b.bottom)
             WindowInsetsCompat.CONSUMED
         }
@@ -117,12 +117,25 @@ class MainActivity : Activity() {
         immersive()
         val prefs = getSharedPreferences("app", MODE_PRIVATE)
         val gone = if (System.currentTimeMillis() - prefs.getLong("goneAt", 0) < 5 * 60_000) prefs.getInt("gone", 0) else 0
-        web.loadUrl(if (gone > 0) "$START?crashed=$gone" else START)
+        web.loadUrl(if (gone > 0) "$start${if (start.contains('?')) "&" else "?"}crashed=$gone" else start)
         armWatchdog()
         updater.start()
 
         askPermissions()
     }
+
+    /**
+     * Testing on a real tablet against a kimem.app on the laptop (adb reverse tcp:3101 tcp:3101):
+     * adb shell am start -n app.kimem.tablet/.MainActivity --es cloud http://localhost:3101
+     * Only localhost is taken, and the web app reads it only while setting up (before pairing), so
+     * another app can't point a working tablet somewhere else.
+     */
+    private val start: String
+        get() {
+            val c = intent?.getStringExtra("cloud") ?: return START
+            if (!Regex("^http://(localhost|127\\.0\\.0\\.1):\\d{2,5}$").matches(c)) return START
+            return "$START?cloud=" + Uri.encode(c)
+        }
 
     /** Native → web app: one JSON event (see NativeEvent in tablet/src/net/native.ts). */
     fun emit(e: JSONObject) {
@@ -137,7 +150,7 @@ class MainActivity : Activity() {
         val w = Runnable {
             Log.w(TAG, "bundle ${bundles.serving} didn't start in time")
             bundles.choose() // counts the failed try; after two it goes back
-            web.loadUrl(START)
+            web.loadUrl(start)
             armWatchdog()
         }
         watchdog = w
@@ -202,7 +215,7 @@ class MainActivity : Activity() {
     fun applyUpdate() {
         if (bundles.pending == 0 || bundles.pending == bundles.serving) return
         bundles.choose()
-        web.loadUrl(START)
+        web.loadUrl(start)
         armWatchdog()
     }
 
