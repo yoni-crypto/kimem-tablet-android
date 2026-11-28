@@ -57,7 +57,7 @@ android {
     }
 
     // PGlite's files are already compressed or must be read as they are.
-    androidResources { noCompress += listOf("wasm", "data", "gz") }
+    androidResources { noCompress += listOf("wasm", "data", "gz", "tgz") }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

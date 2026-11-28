@@ -121,7 +121,7 @@ class Bundles(private val context: Context) {
         "woff2" -> "font/woff2"
         "png" -> "image/png"
         "svg" -> "image/svg+xml"
-        "gz" -> "application/gzip"
+        "gz", "tgz" -> "application/gzip"
         else -> "application/octet-stream"
     }
 

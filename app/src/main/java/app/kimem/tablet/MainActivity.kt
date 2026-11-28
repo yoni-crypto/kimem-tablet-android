@@ -25,6 +25,7 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import android.webkit.WebSettings
 import android.webkit.WebViewClient
 import androidx.core.content.FileProvider
 import org.json.JSONObject
@@ -63,6 +64,8 @@ class MainActivity : Activity() {
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.textZoom = 100
+            // Debug builds talk to a kimem.app on the laptop (http://localhost over adb reverse).
+            if (BuildConfig.DEBUG) settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             overScrollMode = View.OVER_SCROLL_NEVER
             addJavascriptInterface(Bridge(this@MainActivity), "KimemNative")
             webViewClient = object : WebViewClient() {
@@ -125,13 +128,13 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Testing on a real tablet against a kimem.app on the laptop (adb reverse tcp:3101 tcp:3101):
-     * adb shell am start -n app.kimem.tablet/.MainActivity --es cloud http://localhost:3101
-     * Only localhost is taken, and the web app reads it only while setting up (before pairing), so
-     * another app can't point a working tablet somewhere else.
+     * Debug builds only, testing a real tablet against a kimem.app on the laptop (adb reverse tcp:3101 tcp:3101):
+     * adb shell am start -n app.kimem.tablet.debug/app.kimem.tablet.MainActivity --es cloud http://localhost:3101
+     * Only localhost, and the web app reads it only while setting up (before pairing).
      */
     private val start: String
         get() {
+            if (!BuildConfig.DEBUG) return START
             val c = intent?.getStringExtra("cloud") ?: return START
             if (!Regex("^http://(localhost|127\\.0\\.0\\.1):\\d{2,5}$").matches(c)) return START
             return "$START?cloud=" + Uri.encode(c)
