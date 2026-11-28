@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- The app's background (#FAFAF8, --color-bg) behind the page and the system bars; dark bar icons. -->
     <style name="Kimem" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@android:color/white</item>
-        <item name="android:statusBarColor">@android:color/white</item>
-        <item name="android:navigationBarColor">@android:color/white</item>
+        <item name="android:windowBackground">@color/kimem_bg</item>
+        <item name="android:statusBarColor">@color/kimem_bg</item>
+        <item name="android:navigationBarColor">@color/kimem_bg</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>

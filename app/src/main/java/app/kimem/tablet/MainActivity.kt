@@ -13,7 +13,13 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import android.graphics.Color
 import android.view.View
+import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import android.view.WindowManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
@@ -93,7 +99,21 @@ class MainActivity : Activity() {
                 }
             }
         }
-        setContentView(web)
+        // The page sits between the system bars, never under them (Android 15 draws apps edge to edge
+        // whatever the theme says). The bars take the app's background with dark icons, so the clock
+        // and battery stay readable.
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(BG)
+            addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        }
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(b.left, b.top, b.right, b.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        setContentView(root)
+        barColors()
         immersive()
         val prefs = getSharedPreferences("app", MODE_PRIVATE)
         val gone = if (System.currentTimeMillis() - prefs.getLong("goneAt", 0) < 5 * 60_000) prefs.getInt("gone", 0) else 0
@@ -201,10 +221,24 @@ class MainActivity : Activity() {
         )
     }
 
+    /** Before Android 15 the bars have a colour of their own: the app's background. */
+    @Suppress("DEPRECATION")
+    private fun barColors() {
+        window.statusBarColor = BG
+        window.navigationBarColor = BG
+    }
+
+    /**
+     * Status bar stays (time, battery, Wi-Fi) with dark icons; the navigation bar hides until a swipe
+     * from the edge, so staff stay in Kimem. (The old flags cleared the dark-icons flag: white clock on
+     * a white bar.)
+     */
     private fun immersive() {
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        val c = WindowInsetsControllerCompat(window, window.decorView)
+        c.isAppearanceLightStatusBars = true
+        c.isAppearanceLightNavigationBars = true
+        c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        c.hide(WindowInsetsCompat.Type.navigationBars())
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -228,6 +262,8 @@ class MainActivity : Activity() {
     companion object {
         const val TAG = "Kimem"
         const val HOST = "appassets.androidplatform.net"
+        /** The app's background (--color-bg in src/app/globals.css). */
+        val BG = Color.parseColor("#FAFAF8")
         const val START = "https://$HOST/index.html"
         const val DIRECT = "n:"
     }
