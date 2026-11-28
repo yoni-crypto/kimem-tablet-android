@@ -45,6 +45,8 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private val main = Handler(Looper.getMainLooper())
     private var watchdog: Runnable? = null
+    /** On screen right now (a new order then rings without a pop-up). */
+    @Volatile var visible = false
 
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,6 +66,8 @@ class MainActivity : Activity() {
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.textZoom = 100
+            // Keep the screens running behind other apps: a new order must still ring.
+            if (Build.VERSION.SDK_INT >= 26) setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
             // Debug builds talk to a kimem.app on the laptop (http://localhost over adb reverse).
             if (BuildConfig.DEBUG) settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -255,6 +259,17 @@ class MainActivity : Activity() {
         c.isAppearanceLightNavigationBars = true
         c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         c.hide(WindowInsetsCompat.Type.navigationBars())
+    }
+
+    override fun onResume() {
+        super.onResume()
+        visible = true
+        Alarm.opened(this)
+    }
+
+    override fun onPause() {
+        visible = false
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

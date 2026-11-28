@@ -20,11 +20,13 @@ import android.os.PowerManager
 class KeepAliveService : Service() {
     private var wake: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var hub = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val hub = intent?.getBooleanExtra("hub", false) ?: false
+        this.hub = hub
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel), NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -48,6 +50,12 @@ class KeepAliveService : Service() {
                 .createWifiLock(mode, "kimem:wifi").apply { setReferenceCounted(false); acquire() }
         }
         return START_STICKY
+    }
+
+    /** Swiped away from the recent apps: the screens are gone, so orders can't reach this device. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        Alarm.closed(this, hub)
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {

@@ -47,6 +47,14 @@ class Bridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun ready() = activity.runOnUiThread { activity.started() }
 
+    /** A new order on this kitchen or bar screen: loud ring, and a pop-up when Kimem isn't on screen. */
+    @JavascriptInterface
+    fun orderAlarm(tag: String, title: String, body: String) = Alarm.order(ctx, tag, title, body, activity.visible)
+
+    /** Started (or seen): its pop-up goes. Empty tag: all of them. */
+    @JavascriptInterface
+    fun clearAlarm(tag: String) = Alarm.clear(ctx, tag.ifEmpty { null })
+
     @JavascriptInterface
     fun listen(id: String, name: String) = activity.runOnUiThread { activity.listen(id, name) }
 
