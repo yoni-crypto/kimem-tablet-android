@@ -49,7 +49,7 @@ class Bridge(private val activity: MainActivity) {
 
     /** A new order on this kitchen or bar screen: loud ring, and a pop-up when Kimem isn't on screen. */
     @JavascriptInterface
-    fun orderAlarm(tag: String, title: String, body: String) = Alarm.order(ctx, tag, title, body, activity.visible)
+    fun orderAlarm(tag: String, title: String, body: String) = Alarm.order(ctx, tag, title, body, activity.onScreen)
 
     /** Started (or seen): its pop-up goes. Empty tag: all of them. */
     @JavascriptInterface

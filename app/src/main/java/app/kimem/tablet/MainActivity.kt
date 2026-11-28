@@ -46,7 +46,7 @@ class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private var watchdog: Runnable? = null
     /** On screen right now (a new order then rings without a pop-up). */
-    @Volatile var visible = false
+    @Volatile var onScreen = false
 
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -263,12 +263,12 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        visible = true
+        onScreen = true
         Alarm.opened(this)
     }
 
     override fun onPause() {
-        visible = false
+        onScreen = false
         super.onPause()
     }
 
