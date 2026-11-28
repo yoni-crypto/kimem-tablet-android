@@ -81,6 +81,16 @@ class Bridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun installApk() = activity.runOnUiThread { activity.installApk() }
 
+    /** A kimem.app page in the app's kimem.app window (CloudActivity); anything else is ignored. */
+    @JavascriptInterface
+    fun openCloud(url: String, back: String) {
+        val u = runCatching { android.net.Uri.parse(url) }.getOrNull() ?: return
+        if (!CloudActivity.allowed(u)) return
+        activity.runOnUiThread {
+            activity.startActivity(android.content.Intent(activity, CloudActivity::class.java).putExtra(CloudActivity.EXTRA_URL, url).putExtra(CloudActivity.EXTRA_BACK, back.take(40)))
+        }
+    }
+
     private fun ip(): String? = runCatching {
         NetworkInterface.getNetworkInterfaces().toList()
             .filter { it.isUp && !it.isLoopback }
