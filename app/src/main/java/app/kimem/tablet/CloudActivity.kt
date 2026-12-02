@@ -156,6 +156,17 @@ class CloudActivity : Activity() {
         /** kimem.app only (and, in debug builds, a kimem.app on the laptop over adb reverse). */
         fun allowed(u: Uri): Boolean =
             (u.scheme == "https" && (u.host == "kimem.app" || u.host == "www.kimem.app")) ||
+                // The restaurant's Kimem Box on its own Wi-Fi (kimem.app's offline page sends staff there).
+                ((u.scheme == "http" || u.scheme == "https") && onLan(u.host)) ||
                 (BuildConfig.DEBUG && u.scheme == "http" && (u.host == "localhost" || u.host == "127.0.0.1"))
+
+        /** A private address (10.x, 172.16-31.x, 192.168.x) or a .local name: only the restaurant's own network. */
+        fun onLan(host: String?): Boolean {
+            val h = host ?: return false
+            if (h.endsWith(".local")) return true
+            val p = h.split('.').mapNotNull { it.toIntOrNull() }
+            if (p.size != 4 || p.any { it !in 0..255 }) return false
+            return p[0] == 10 || (p[0] == 172 && p[1] in 16..31) || (p[0] == 192 && p[1] == 168)
+        }
     }
 }
