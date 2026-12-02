@@ -21,7 +21,11 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import android.view.WindowManager
+import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -42,7 +46,16 @@ class MainActivity : Activity() {
     lateinit var nearby: Nearby
     lateinit var link: Link
     var server: LanServer? = null
+    /** Phones' browsers get the app from here (http://<this tablet>:8738), no install. */
+    private var http: LanHttp? = null
     private lateinit var web: WebView
+    private lateinit var root: FrameLayout
+    /**
+     * kimem.app itself, over the offline screens, while kimem.app runs the restaurant (the web app
+     * decides: showCloud / showLocal). No KimemNative bridge on it: kimem.app pages only.
+     */
+    private var cloud: WebView? = null
+    private var files: ValueCallback<Array<Uri>>? = null
     private val main = Handler(Looper.getMainLooper())
     private var watchdog: Runnable? = null
     /** On screen right now (a new order then rings without a pop-up). */
@@ -109,7 +122,7 @@ class MainActivity : Activity() {
         // The page sits between the system bars, never under them (Android 15 draws apps edge to edge
         // whatever the theme says). The bars take the app's background with dark icons, so the clock
         // and battery stay readable.
-        val root = FrameLayout(this).apply {
+        root = FrameLayout(this).apply {
             setBackgroundColor(BG)
             addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
@@ -174,6 +187,7 @@ class MainActivity : Activity() {
         if (server == null) {
             server = LanServer(LanServer.PORT, ::emit).also { it.start() }
         }
+        if (http == null) http = runCatching { LanHttp(bundles).also { it.start() } }.onFailure { Log.w("KimemHttp", "can't serve the app: ${it.message}") }.getOrNull()
         discovery.announce(id, name, LanServer.PORT)
         // Direct too, for when the router is off: staff tablets switch to it by themselves.
         nearby.advertise(id, object : Nearby.Listener {
@@ -203,14 +217,123 @@ class MainActivity : Activity() {
         KeepAliveService.start(this, hub = false)
     }
 
-    /** Notifications ("Kimem is running") and what Direct needs: Bluetooth and nearby Wi-Fi, or location on older Androids. */
-    private fun askPermissions() {
+    /** What Direct needs: Bluetooth and nearby Wi-Fi, or location on older Androids. */
+    fun directPermissions(): List<String> {
         val want = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= 33) want += listOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.NEARBY_WIFI_DEVICES)
+        if (Build.VERSION.SDK_INT >= 33) want += Manifest.permission.NEARBY_WIFI_DEVICES
         if (Build.VERSION.SDK_INT >= 31) want += listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_CONNECT)
         if (Build.VERSION.SDK_INT <= 32) want += Manifest.permission.ACCESS_FINE_LOCATION
-        val missing = want.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        return want.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+    }
+
+    /** Notifications ("Kimem is running") and what Direct needs. */
+    private fun askPermissions() {
+        val missing = directPermissions().toMutableList()
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) missing += Manifest.permission.POST_NOTIFICATIONS
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
+    }
+
+    /**
+     * Ask for what Direct is missing. Android shows its "Allow" box only until it's refused twice; after
+     * that, Kimem's page in Settings is the only place to allow it.
+     */
+    fun askDirectPermissions() {
+        val missing = directPermissions()
+        if (missing.isEmpty()) return
+        if (missing.any { shouldShowRequestPermissionRationale(it) } || !asked) {
+            asked = true
+            requestPermissions(missing.toTypedArray(), 2)
+        } else {
+            runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+        }
+    }
+    private var asked = false
+
+    /** kimem.app over the offline screens (they keep running underneath: the main tablet's copy, alarms). */
+    @SuppressLint("SetJavaScriptEnabled")
+    fun showCloud(url: String) {
+        val u = runCatching { Uri.parse(url) }.getOrNull() ?: return
+        if (!CloudActivity.allowed(u)) return
+        val existing = cloud
+        if (existing != null) {
+            existing.visibility = View.VISIBLE
+            emitLayer(true)
+            return
+        }
+        val v = WebView(this)
+        v.setBackgroundColor(BG)
+        v.settings.javaScriptEnabled = true
+        v.settings.domStorageEnabled = true
+        v.settings.mediaPlaybackRequiresUserGesture = false
+        v.settings.textZoom = 100
+        v.settings.allowFileAccess = false
+        v.settings.allowContentAccess = false
+        if (BuildConfig.DEBUG) v.settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        v.overScrollMode = View.OVER_SCROLL_NEVER
+        v.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
+                if (CloudActivity.allowed(req.url)) return false
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, req.url)) }
+                return true
+            }
+
+            // kimem.app can't be reached (the internet went): the offline screens at once.
+            override fun onReceivedError(view: WebView, req: WebResourceRequest, error: WebResourceError) {
+                if (req.isForMainFrame) main.post { cloudGone(failed = true) }
+            }
+
+            override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, res: WebResourceResponse) {
+                if (req.isForMainFrame && res.statusCode >= 500) main.post { cloudGone(failed = true) }
+            }
+
+            // Its web engine crashed: drop it (Android would close the app otherwise).
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                main.post { cloudGone(failed = true) }
+                return true
+            }
+        }
+        // Photo uploads (menu pictures, receipts): the tablet's file and camera picker.
+        v.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                files?.onReceiveValue(null)
+                files = cb
+                val ok = runCatching { startActivityForResult(params.createIntent(), PICK) }.isSuccess
+                if (!ok) files = null
+                return ok
+            }
+        }
+        CookieManager.getInstance().setAcceptCookie(true)
+        root.addView(v, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        cloud = v
+        v.loadUrl(url)
+        emitLayer(true)
+    }
+
+    /** Back to the offline screens (the restaurant runs on the main tablet now). */
+    fun showLocal() = cloudGone(failed = false)
+
+    /** kimem.app's window goes (freeing its memory: 2 GB tablets) and the web app hears why. */
+    private fun cloudGone(failed: Boolean, held: Boolean = false) {
+        val c = cloud
+        cloud = null
+        if (c != null) {
+            CookieManager.getInstance().flush()
+            root.removeView(c)
+            c.destroy()
+        }
+        emitLayer(false, failed, held)
+    }
+
+    private fun emitLayer(on: Boolean, failed: Boolean = false, held: Boolean = false) {
+        emit(JSONObject().put("t", "layer").put("cloud", on).put("failed", failed).put("held", held))
+    }
+
+    @Deprecated("Activity result API needs AndroidX Activity; this is a plain Activity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == PICK) {
+            files?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
+            files = null
+        } else super.onActivityResult(requestCode, resultCode, data)
     }
 
     fun keepAwake(on: Boolean) {
@@ -269,6 +392,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         onScreen = false
+        if (cloud != null) CookieManager.getInstance().flush()
         super.onPause()
     }
 
@@ -279,6 +403,13 @@ class MainActivity : Activity() {
 
     @Deprecated("Back is the web app's: it closes a dialog or goes back a screen; it never leaves Kimem.")
     override fun onBackPressed() {
+        // On kimem.app: its pages go back first; at its first page Back shows the offline screens
+        // (the tablet's own settings live there), and they say how to get back to kimem.app.
+        val c = cloud
+        if (c != null) {
+            if (c.canGoBack()) c.goBack() else cloudGone(failed = false, held = true)
+            return
+        }
         emit(JSONObject().put("t", "back"))
     }
 
@@ -286,6 +417,9 @@ class MainActivity : Activity() {
         discovery.stop()
         nearby.stopAll()
         runCatching { server?.stop(500) }
+        runCatching { http?.stop() }
+        cloud?.destroy()
+        cloud = null
         web.destroy()
         super.onDestroy()
     }
@@ -297,5 +431,6 @@ class MainActivity : Activity() {
         val BG = Color.parseColor("#FAFAF8")
         const val START = "https://$HOST/index.html"
         const val DIRECT = "n:"
+        private const val PICK = 42
     }
 }

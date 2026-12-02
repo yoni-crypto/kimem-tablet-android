@@ -59,6 +59,11 @@ class Nearby(context: Context) {
 
         override fun onConnectionResult(endpoint: String, result: ConnectionResolution) {
             if (result.status.isSuccess) listener.opened(endpoint)
+            else {
+                // A refused or broken attempt: say so, or the finder waits for this one forever.
+                Log.i(TAG, "connect: ${result.status.statusCode}")
+                listener.closed(endpoint)
+            }
         }
 
         override fun onDisconnected(endpoint: String) {
@@ -136,9 +141,19 @@ class Nearby(context: Context) {
     }
 
     fun stopFinding() {
+        connecting = false
         if (!discovering) return
         discovering = false
         client.stopDiscovery()
+    }
+
+    /**
+     * Look again from scratch. Nearby reports a tablet once per search: after a failed attempt the
+     * same search never offers it again, so a fresh search is the only way to retry.
+     */
+    fun findAgain(hubId: String, listener: Listener) {
+        stopFinding()
+        find(hubId, listener)
     }
 
     fun stopAll() {

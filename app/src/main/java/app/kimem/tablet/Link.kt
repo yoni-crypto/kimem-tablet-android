@@ -40,7 +40,18 @@ class Link(private val nearby: Nearby, private val emit: (JSONObject) -> Unit) {
         }
     }
 
-    private val tryDirect = Runnable { hub?.let { if (active != "wifi") nearby.find(it, direct) } }
+    /**
+     * While neither Wi-Fi nor Direct is up: a fresh search for the main tablet now, and again every
+     * RETRY until one of them is (a failed attempt never comes back by itself).
+     */
+    private val tryDirect: Runnable = object : Runnable {
+        override fun run() {
+            val h = hub ?: return
+            if (active != null) return
+            nearby.findAgain(h, direct)
+            main.postDelayed(this, RETRY)
+        }
+    }
 
     fun connect(hubId: String, host: String, port: Int) {
         hub = hubId
@@ -88,6 +99,7 @@ class Link(private val nearby: Nearby, private val emit: (JSONObject) -> Unit) {
             nearby.disconnect(endpoint)
             return
         }
+        main.removeCallbacks(tryDirect)
         directEndpoint = endpoint
         active = "direct"
         emit(state(true))
@@ -107,5 +119,7 @@ class Link(private val nearby: Nearby, private val emit: (JSONObject) -> Unit) {
     companion object {
         /** How long Wi-Fi may be gone before trying Direct (a router restart or a busy moment is often shorter). */
         const val WIFI_GRACE = 6_000L
+        /** How often to search again for the main tablet while not connected. */
+        const val RETRY = 20_000L
     }
 }

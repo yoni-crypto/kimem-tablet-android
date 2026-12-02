@@ -1,10 +1,15 @@
 package app.kimem.tablet
 
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.location.LocationManager
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
+import android.provider.Settings
 import android.webkit.JavascriptInterface
 import org.json.JSONArray
 import org.json.JSONObject
@@ -96,6 +101,51 @@ class Bridge(private val activity: MainActivity) {
         if (!CloudActivity.allowed(u)) return
         activity.runOnUiThread {
             activity.startActivity(android.content.Intent(activity, CloudActivity::class.java).putExtra(CloudActivity.EXTRA_URL, url).putExtra(CloudActivity.EXTRA_BACK, back.take(40)))
+        }
+    }
+
+    /** App 1.16+: kimem.app over the offline screens while kimem.app runs the restaurant. */
+    @JavascriptInterface
+    fun showCloud(url: String) = activity.runOnUiThread { activity.showCloud(url) }
+
+    /** The offline screens again (the main tablet runs the restaurant). */
+    @JavascriptInterface
+    fun showLocal() = activity.runOnUiThread { activity.showLocal() }
+
+    /**
+     * What the direct link to the main tablet needs, and whether it's on: Bluetooth, Wi-Fi, location
+     * (only Android 12 and older need it for finding nearby tablets), and Kimem being allowed to use them.
+     * null: not needed or not on this device.
+     */
+    @JavascriptInterface
+    fun radios(): String {
+        val bt = runCatching { (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter?.isEnabled }.getOrNull()
+        val wifi = runCatching { (ctx.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.isWifiEnabled }.getOrNull()
+        val loc = if (Build.VERSION.SDK_INT > 32) null else runCatching {
+            val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            if (Build.VERSION.SDK_INT >= 28) lm?.isLocationEnabled else lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true || lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true
+        }.getOrNull()
+        return JSONObject()
+            .put("bluetooth", bt ?: JSONObject.NULL)
+            .put("wifi", wifi ?: JSONObject.NULL)
+            .put("location", loc ?: JSONObject.NULL)
+            .put("allowed", activity.directPermissions().isEmpty())
+            .toString()
+    }
+
+    /** Android's own switch for one of them: "bluetooth", "wifi", "location" or "allow". */
+    @JavascriptInterface
+    fun turnOn(what: String) = activity.runOnUiThread {
+        val go = { i: Intent -> runCatching { activity.startActivity(i) }.isSuccess }
+        when (what) {
+            "bluetooth" -> {
+                // Asking needs permission to use Bluetooth first (Android 12+).
+                if (activity.directPermissions().isNotEmpty()) activity.askDirectPermissions()
+                else if (!go(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))) go(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            }
+            "wifi" -> if (Build.VERSION.SDK_INT >= 29) go(Intent(Settings.Panel.ACTION_WIFI)) else go(Intent(Settings.ACTION_WIFI_SETTINGS))
+            "location" -> go(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            "allow" -> activity.askDirectPermissions()
         }
     }
 
