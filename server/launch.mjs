@@ -365,10 +365,20 @@ function db() {
   });
 }
 
-function migrate(app) {
+// Migrations run once per version: a restart (or Android stopping the app) skips them, so starting is
+// quicker and never needs the extra memory of one more node.
+const migratedFile = path.join(DATA, "migrated");
+function migrate(app, version) {
+  if (fs.existsSync(migratedFile) && fs.readFileSync(migratedFile, "utf8").trim() === version) return Promise.resolve(false);
   return new Promise((resolve, reject) => {
     const p = run("migrate", [path.join(app, "box/migrate.cjs")], { cwd: app });
-    p.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`migrations failed (${code})`))));
+    p.on("exit", (code) => {
+      if (code !== 0) return reject(new Error(`migrations failed (${code})`));
+      try {
+        fs.writeFileSync(migratedFile, version);
+      } catch {}
+      resolve(true);
+    });
   });
 }
 
@@ -434,8 +444,7 @@ const t0 = Date.now();
 try {
   await db();
   say(`database up in ${Date.now() - t0} ms`);
-  await migrate(app);
-  say(`migrations done in ${Date.now() - t0} ms`);
+  if (await migrate(app, version)) say(`migrations done in ${Date.now() - t0} ms`);
 } catch (e) {
   say(String(e?.message ?? e));
   stopAll(1);

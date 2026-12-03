@@ -176,6 +176,12 @@ class MainActivity : Activity() {
         if (intent?.getBooleanExtra("runHere", false) == true) LocalServer.choose(this)
     }
 
+    // Debug: "--ez die true" ends the app's process the way Android's low-memory killer does (tests).
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("die", false)) android.os.Process.killProcess(android.os.Process.myPid())
+    }
+
     /** This tablet runs Kimem itself from now on (the web app's setup, or a debug start). */
     fun runHere() {
         if (!LocalServer.available(this)) return
@@ -198,7 +204,7 @@ class MainActivity : Activity() {
             orientation = android.widget.LinearLayout.VERTICAL
             gravity = android.view.Gravity.CENTER
             setBackgroundColor(BG)
-            addView(android.widget.ImageView(context).apply { setImageResource(R.mipmap.ic_launcher) }, android.widget.LinearLayout.LayoutParams(dp(72), dp(72)))
+            addView(android.widget.ImageView(context).apply { setImageDrawable(packageManager.getApplicationIcon(packageName)) }, android.widget.LinearLayout.LayoutParams(dp(72), dp(72)))
             addView(android.widget.ProgressBar(context).apply { isIndeterminate = true }, android.widget.LinearLayout.LayoutParams(dp(28), dp(28)).apply { topMargin = dp(28) })
         }
         root.addView(box, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))

@@ -16,7 +16,16 @@ const dir = process.argv[2] ?? "./data";
 const port = Number(process.argv[3] ?? 5544);
 const DEBUG = !!process.env.KDEBUG;
 const t0 = Date.now();
-const db = await PGlite.create(dir);
+// PGlite's own start settings, plus less memory than a server's Postgres: a tablet shares 3-4 GB with
+// everything else and Android stops the app when memory runs out (the restaurant's data is ~100 MB).
+const db = await PGlite.create(dir, {
+  startParams: [
+    ...["--single", "-F", "-O", "-j", "-c", "search_path=public", "-c", "exit_on_error=false", "-c", "log_checkpoints=false"],
+    ...["-c", "max_worker_processes=0", "-c", "max_parallel_workers=0", "-c", "max_parallel_workers_per_gather=0"],
+    ...["-c", "io_method=sync", "-c", "max_parallel_maintenance_workers=0"],
+    ...["-c", "shared_buffers=32MB", "-c", "work_mem=2MB", "-c", "maintenance_work_mem=16MB", "-c", "temp_buffers=2MB"],
+  ],
+});
 
 const conns = new Set();
 const queue = []; // { conn, msg, startup, flush, closes }

@@ -68,7 +68,13 @@ android {
             assets.srcDir("runtime/assets")
         }
     }
-    packaging { jniLibs { useLegacyPackaging = true } }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            // Exactly the files make-runtime.sh made and we tested (no stripping on the build machine).
+            keepDebugSymbols += "**/*.so"
+        }
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
