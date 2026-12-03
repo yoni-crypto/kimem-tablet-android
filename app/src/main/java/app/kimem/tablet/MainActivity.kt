@@ -60,6 +60,9 @@ class MainActivity : Activity() {
     private var watchdog: Runnable? = null
     /** On screen right now (a new order then rings without a pop-up). */
     @Volatile var onScreen = false
+    /** "Kimem on this tablet" (LocalServer): the screen is this tablet's own Kimem, not the offline screens. */
+    private var here = false
+    private var starting: View? = null
 
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -136,9 +139,14 @@ class MainActivity : Activity() {
         barColors()
         immersive()
         val prefs = getSharedPreferences("app", MODE_PRIVATE)
-        val gone = if (System.currentTimeMillis() - prefs.getLong("goneAt", 0) < 5 * 60_000) prefs.getInt("gone", 0) else 0
-        web.loadUrl(if (gone > 0) "$start${if (start.contains('?')) "&" else "?"}crashed=$gone" else start)
-        armWatchdog()
+        devOptions()
+        if (LocalServer.chosen(this) && LocalServer.available(this)) {
+            runHere()
+        } else {
+            val gone = if (System.currentTimeMillis() - prefs.getLong("goneAt", 0) < 5 * 60_000) prefs.getInt("gone", 0) else 0
+            web.loadUrl(if (gone > 0) "$start${if (start.contains('?')) "&" else "?"}crashed=$gone" else start)
+            armWatchdog()
+        }
         updater.start()
 
         askPermissions()
@@ -157,8 +165,68 @@ class MainActivity : Activity() {
             return "$START?cloud=" + Uri.encode(c)
         }
 
+    /**
+     * Debug builds, testing against a kimem.app on the laptop (adb reverse tcp:3102 tcp:3102):
+     * adb shell am start -n app.kimem.tablet.debug/app.kimem.tablet.MainActivity --es cloud http://localhost:3102 --ez runHere true
+     */
+    private fun devOptions() {
+        if (!BuildConfig.DEBUG) return
+        val c = intent?.getStringExtra("cloud")
+        if (c != null && Regex("^http://(localhost|127\\.0\\.0\\.1):\\d{2,5}$").matches(c)) getSharedPreferences("app", MODE_PRIVATE).edit().putString("devCloud", c).apply()
+        if (intent?.getBooleanExtra("runHere", false) == true) LocalServer.choose(this)
+    }
+
+    /** This tablet runs Kimem itself from now on (the web app's setup, or a debug start). */
+    fun runHere() {
+        if (!LocalServer.available(this)) return
+        LocalServer.choose(this)
+        here = true
+        watchdog?.let { main.removeCallbacks(it) }
+        // The offline screens aren't used on this tablet: their memory goes to Kimem.
+        web.stopLoading()
+        web.loadUrl("about:blank")
+        LocalServer.start(this)
+        KeepAliveService.start(this, hub = true)
+        showStarting()
+        waitForKimem()
+    }
+
+    /** Kimem's logo and a spinner while it starts (seconds; the first start also unpacks it). */
+    private fun showStarting() {
+        if (starting != null) return
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+            setBackgroundColor(BG)
+            addView(android.widget.ImageView(context).apply { setImageResource(R.mipmap.ic_launcher) }, android.widget.LinearLayout.LayoutParams(dp(72), dp(72)))
+            addView(android.widget.ProgressBar(context).apply { isIndeterminate = true }, android.widget.LinearLayout.LayoutParams(dp(28), dp(28)).apply { topMargin = dp(28) })
+        }
+        root.addView(box, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        starting = box
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private var waiting = false
+    private fun waitForKimem() {
+        if (waiting) return
+        waiting = true
+        Thread {
+            while (!isDestroyed && !LocalServer.answers()) Thread.sleep(500)
+            main.post {
+                waiting = false
+                if (isDestroyed) return@post
+                showCloud(LocalServer.URL_HOME)
+                starting?.let { root.removeView(it) }
+                starting = null
+            }
+        }.start()
+    }
+
     /** Native → web app: one JSON event (see NativeEvent in tablet/src/net/native.ts). */
     fun emit(e: JSONObject) {
+        // No offline screens on a tablet that runs Kimem: a downloaded app update asks to install now.
+        if (here && e.optString("t") == "update" && e.optString("kind") == "apk") main.post { installApk() }
         val js = "window.__kimemNative&&window.__kimemNative(${JSONObject.quote(e.toString())})"
         main.post { if (!isDestroyed) web.evaluateJavascript(js, null) }
     }
@@ -310,10 +378,24 @@ class MainActivity : Activity() {
     }
 
     /** Back to the offline screens (the restaurant runs on the main tablet now). */
-    fun showLocal() = cloudGone(failed = false)
+    fun showLocal() {
+        if (!here) cloudGone(failed = false)
+    }
 
     /** kimem.app's window goes (freeing its memory: 2 GB tablets) and the web app hears why. */
     private fun cloudGone(failed: Boolean, held: Boolean = false) {
+        if (here) {
+            // This tablet's own Kimem stopped answering (it is starting again): wait for it.
+            val c = cloud
+            cloud = null
+            if (c != null) {
+                root.removeView(c)
+                c.destroy()
+            }
+            showStarting()
+            waitForKimem()
+            return
+        }
         val c = cloud
         cloud = null
         if (c != null) {
@@ -407,7 +489,7 @@ class MainActivity : Activity() {
         // (the tablet's own settings live there), and they say how to get back to kimem.app.
         val c = cloud
         if (c != null) {
-            if (c.canGoBack()) c.goBack() else cloudGone(failed = false, held = true)
+            if (c.canGoBack()) c.goBack() else if (!here) cloudGone(failed = false, held = true)
             return
         }
         emit(JSONObject().put("t", "back"))

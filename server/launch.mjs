@@ -1,0 +1,449 @@
+// Kimem on an Android tablet (the APK carries Node, the database and this file; never Kimem itself).
+//
+// First start: a small page on the Kimem port asks for the 6-digit code from kimem.app (Settings →
+// Kimem Box), downloads this release of Kimem with it (like a Kimem Box on a PC), unpacks it and pairs.
+// Then, every start: the database (PGlite, db/db.mjs), migrations, the Kimem server and the box worker,
+// each its own Node process, started again if one stops. The app's screen is http://127.0.0.1:PORT.
+//
+//   libnode.so launch.mjs   with KIMEM_HOME, KIMEM_PORT, KIMEM_CLOUD_URL, KIMEM_NATIVE_DIR
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { pipeline } from "node:stream/promises";
+import { Writable } from "node:stream";
+import zlib from "node:zlib";
+
+const H = path.dirname(new URL(import.meta.url).pathname);
+const HOME = process.env.KIMEM_HOME ?? path.join(H, "..");
+const DATA = path.join(HOME, "data");
+const APPS = path.join(HOME, "app");
+const PORT = Number(process.env.KIMEM_PORT ?? 3300);
+const CLOUD = (process.env.KIMEM_CLOUD_URL ?? "https://kimem.app").replace(/\/+$/, "");
+const DB_PORT = process.env.KIMEM_DB_PORT ?? "5544";
+const node = process.execPath;
+fs.mkdirSync(DATA, { recursive: true });
+fs.mkdirSync(APPS, { recursive: true });
+
+const say = (...a) => console.log(new Date().toISOString(), ...a);
+const read = (f) => {
+  try {
+    return fs.readFileSync(f, "utf8").trim();
+  } catch {
+    return "";
+  }
+};
+
+/** This device's own secret between its server and its worker (made once). */
+function secret() {
+  const f = path.join(DATA, "secret");
+  const s = read(f);
+  if (s.length >= 32) return s;
+  const n = randomBytes(24).toString("hex");
+  fs.writeFileSync(f, n, { mode: 0o600 });
+  return n;
+}
+
+/** The installed Kimem: app/<version>, named in app/current once it is fully unpacked. */
+function installed() {
+  const v = read(path.join(APPS, "current"));
+  return v && fs.existsSync(path.join(APPS, v, "package.json")) ? path.join(APPS, v) : null;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// First start: the code, the download, unpacking.
+
+const state = { step: "code", got: 0, total: 0, error: "" };
+
+async function download(code) {
+  const file = path.join(HOME, "download.tar.gz");
+  const url = `${CLOUD}/api/box/image?os=android&code=${code}`;
+  const check = await fetch(`${url}&check=1`, { signal: AbortSignal.timeout(30_000) });
+  const info = await check.json().catch(() => ({}));
+  if (!check.ok) throw Object.assign(new Error(info.error ?? `kimem.app said ${check.status}`), { code: check.status });
+  const version = String(info.version ?? "").replace(/[^\w.-]/g, "") || "dev";
+  // A download for another version (a release went out meanwhile) starts again.
+  if (read(`${file}.version`) !== version) fs.rmSync(file, { force: true });
+  fs.writeFileSync(`${file}.version`, version);
+  state.total = info.bytes ?? 0;
+  for (let tries = 0; ; tries++) {
+    const have = fs.existsSync(file) ? fs.statSync(file).size : 0;
+    state.got = have;
+    if (state.total && have >= state.total) break;
+    try {
+      const res = await fetch(url, { headers: have ? { Range: `bytes=${have}-` } : {}, signal: AbortSignal.timeout(10 * 60_000) });
+      if (res.status === 416) break;
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        throw Object.assign(new Error(j.error ?? `kimem.app said ${res.status}`), { code: res.status });
+      }
+      if (have && res.status !== 206) fs.rmSync(file, { force: true }); // no resume: from the start
+      const out = fs.createWriteStream(file, { flags: res.status === 206 ? "a" : "w" });
+      for await (const chunk of res.body) {
+        state.got += chunk.length;
+        if (!out.write(chunk)) await new Promise((r) => out.once("drain", r));
+      }
+      await new Promise((r, j) => out.end((e) => (e ? j(e) : r())));
+      if (!state.total) break;
+    } catch (e) {
+      // Slow internet drops: carry on from where it stopped. A wrong code doesn't get better.
+      if (e.code >= 400 && e.code < 500) throw e;
+      if (tries > 40) throw e;
+      say("download stopped, going on:", e.message);
+      await new Promise((r) => setTimeout(r, Math.min(2000 * (tries + 1), 30_000)));
+    }
+  }
+  return { file, version };
+}
+
+/** Unpacks a .tar.gz (ustar, GNU long names, pax names) into dir. Only files and folders. */
+async function untar(file, dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  const root = path.resolve(dir) + path.sep;
+  let buf = Buffer.alloc(0);
+  let cur = null; // { fd, left, pad } of the file being written, or a long name being read
+  let longName = null;
+  let paxPath = null;
+  let done = false;
+  const where = (name) => {
+    const p = path.resolve(dir, name.replace(/^\.\//, ""));
+    if (!p.startsWith(root) && p + path.sep !== root) throw new Error(`unsafe path in the download: ${name}`);
+    return p;
+  };
+  const str = (b, a, n) => b.subarray(a, a + n).toString("utf8").replace(/\0.*$/s, "");
+  const num = (b, a, n) => parseInt(str(b, a, n).trim() || "0", 8);
+  const take = () => {
+    for (;;) {
+      if (done) return;
+      if (cur) {
+        const n = Math.min(cur.left, buf.length);
+        if (cur.fd !== undefined) fs.writeSync(cur.fd, buf, 0, n);
+        else cur.parts.push(buf.subarray(0, n));
+        cur.left -= n;
+        buf = buf.subarray(n);
+        if (cur.left > 0) return;
+        if (buf.length < cur.pad) return; // its padding comes with the next chunk
+        buf = buf.subarray(cur.pad);
+        if (cur.fd !== undefined) {
+          fs.closeSync(cur.fd);
+          if (cur.mode & 0o111) fs.chmodSync(cur.path, 0o755);
+        } else cur.done(Buffer.concat(cur.parts));
+        cur = null;
+        continue;
+      }
+      if (buf.length < 512) return;
+      const h = buf.subarray(0, 512);
+      buf = buf.subarray(512);
+      if (h.every((x) => x === 0)) {
+        done = true;
+        return;
+      }
+      const size = num(h, 124, 12);
+      const type = String.fromCharCode(h[156] || 48);
+      const prefix = str(h, 345, 155);
+      let name = longName ?? paxPath ?? (prefix ? `${prefix}/${str(h, 0, 100)}` : str(h, 0, 100));
+      const pad = (512 - (size % 512)) % 512;
+      if (type === "L" || type === "x" || type === "g") {
+        cur = {
+          left: size,
+          pad,
+          parts: [],
+          done: (b) => {
+            if (type === "L") longName = b.toString("utf8").replace(/\0.*$/s, "");
+            else if (type === "x") {
+              const m = /\d+ path=([^\n]*)\n/.exec(b.toString("utf8"));
+              if (m) paxPath = m[1];
+            }
+          },
+        };
+        continue;
+      }
+      longName = null;
+      paxPath = null;
+      if (type === "5") {
+        fs.mkdirSync(where(name), { recursive: true });
+        continue;
+      }
+      if (type === "0" || type === "7") {
+        const p = where(name);
+        fs.mkdirSync(path.dirname(p), { recursive: true });
+        cur = { fd: fs.openSync(p, "w"), path: p, mode: num(h, 100, 8), left: size, pad };
+        continue;
+      }
+      // Links and anything else: the bundle has none (deploy/box/bundle.sh checks); skip the data.
+      cur = { left: size, pad, parts: [], done: () => {} };
+    }
+  };
+  const sink = new Writable({
+    write(chunk, _e, cb) {
+      try {
+        buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+        take();
+        cb();
+      } catch (e) {
+        cb(e);
+      }
+    },
+  });
+  await pipeline(fs.createReadStream(file), zlib.createGunzip(), sink);
+  if (cur?.fd !== undefined) fs.closeSync(cur.fd);
+}
+
+async function install(code) {
+  try {
+    state.error = "";
+    state.step = "download";
+    const { file, version } = await download(code);
+    state.step = "unpack";
+    const dir = path.join(APPS, version);
+    fs.rmSync(`${dir}.part`, { recursive: true, force: true });
+    await untar(file, `${dir}.part`);
+    if (!fs.existsSync(path.join(`${dir}.part`, "package.json"))) throw new Error("the download isn't Kimem");
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.renameSync(`${dir}.part`, dir);
+    fs.writeFileSync(path.join(DATA, "pair-code"), code, { mode: 0o600 });
+    fs.writeFileSync(path.join(APPS, "current"), version);
+    fs.rmSync(file, { force: true });
+    fs.rmSync(`${file}.version`, { force: true });
+    state.step = "start";
+    say(`installed Kimem ${version}`);
+    return true;
+  } catch (e) {
+    say("setup failed:", e.message);
+    state.step = "code";
+    state.error = e.code === 401 || e.code === 404 ? "code" : e.code === 429 ? "tries" : e.cause || /fetch failed|timeout/i.test(e.message) ? "net" : "other";
+    state.detail = e.message;
+    return false;
+  }
+}
+
+function setupPage() {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kimem</title><style>
+:root{--bg:#FAFAF8;--ink:#18181B;--ink2:#52525B;--line:#E4E4E7;--bad:#B42318}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Noto Sans Ethiopic",sans-serif}
+main{max-width:420px;margin:0 auto;padding:48px 20px}
+h1{font-size:22px;font-weight:600;margin:0 0 8px}p{color:var(--ink2);margin:0 0 20px}
+.langs{display:flex;gap:4px;margin-bottom:32px}.langs button{border:0;background:none;padding:6px 10px;border-radius:8px;color:var(--ink2);font:inherit;font-size:13px}
+.langs button[aria-pressed=true]{background:#EFEFEC;color:var(--ink)}
+input{width:100%;height:56px;border:1px solid var(--line);border-radius:12px;background:#fff;font:600 28px/1 ui-monospace,monospace;letter-spacing:.3em;text-align:center}
+input:focus{outline:2px solid var(--ink);outline-offset:1px}
+.go{margin-top:12px;width:100%;height:52px;border:0;border-radius:12px;background:var(--ink);color:#fff;font:inherit;font-weight:600}
+.go:disabled{opacity:.4}.bad{color:var(--bad);margin-top:12px}
+.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:var(--ink);width:0}
+</style></head><body><main>
+<div class="langs" id="langs"></div>
+<h1 data-t="title"></h1>
+<div id="code"><p data-t="ask"></p>
+<form id="f"><input id="c" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>
+<button class="go" id="go" data-t="start"></button></form><p class="bad" id="err" hidden></p></div>
+<div id="busy" hidden><p id="msg"></p><div class="bar"><i id="bar"></i></div></div>
+</main><script>
+const T={en:{title:"Kimem on this tablet",ask:"Enter the 6-digit code from kimem.app: Settings, Kimem Box. The internet is needed this once.",start:"Start",download:"Downloading Kimem",unpack:"Unpacking",begin:"Starting Kimem",code:"That code didn't work. Make a new one on kimem.app.",tries:"Too many tries. Wait 10 minutes.",net:"No internet. Connect this tablet to the internet for this first setup.",other:"Something went wrong. Try again."},
+am:{title:"Kimem በዚህ ታብሌት ላይ",ask:"ከkimem.app፣ ቅንብሮች፣ Kimem Box ላይ ያለውን ባለ 6 አሃዝ ኮድ ያስገቡ። ኢንተርኔት የሚያስፈልገው ለዚህ ጊዜ ብቻ ነው።",start:"ጀምር",download:"Kimem በመውረድ ላይ",unpack:"በመክፈት ላይ",begin:"Kimem በመጀመር ላይ",code:"ኮዱ አልሰራም። በkimem.app ላይ አዲስ ኮድ ይስሩ።",tries:"ብዙ ሙከራ ሆኗል። 10 ደቂቃ ይጠብቁ።",net:"ኢንተርኔት የለም። ለዚህ የመጀመሪያ ዝግጅት ታብሌቱን ከኢንተርኔት ጋር ያገናኙ።",other:"ችግር ተፈጥሯል። እንደገና ይሞክሩ።"},
+om:{title:"Kimem tablet kana irratti",ask:"Koodii lakkoofsa 6 kimem.app irraa galchaa: Qindaa'ina, Kimem Box. Interneetiin yeroo kana qofa barbaachisa.",start:"Jalqabi",download:"Kimem buufamaa jira",unpack:"Banamaa jira",begin:"Kimem jalqabamaa jira",code:"Koodiin kun hin hojjenne. kimem.app irratti haaraa uumaa.",tries:"Yaaliin baay'ateera. Daqiiqaa 10 eegaa.",net:"Interneetiin hin jiru. Qophii jalqabaa kanaaf tablet kana interneetitti walqabsiisaa.",other:"Rakkoon uumame. Irra deebi'aa yaalaa."},
+ti:{title:"Kimem ኣብዚ ታብሌት",ask:"ካብ kimem.app፣ ቅጥዕታት፣ Kimem Box ዘሎ 6 ኣሃዛት ዘለዎ ኮድ ኣእትዉ። ኢንተርነት ዘድሊ ነዚ ሕጂ ጥራይ እዩ።",start:"ጀምር",download:"Kimem ይወርድ ኣሎ",unpack:"ይኽፈት ኣሎ",begin:"Kimem ይጅምር ኣሎ",code:"እቲ ኮድ ኣይሰርሐን። ኣብ kimem.app ሓድሽ ስርሑ።",tries:"ብዙሕ ፈተነ ኮይኑ። 10 ደቒቕ ተጸበዩ።",net:"ኢንተርነት የለን። ነዚ ቀዳማይ ምድላው ነዚ ታብሌት ምስ ኢንተርነት ኣራኽብዎ።",other:"ጸገም ተፈጢሩ። ደጊምኩም ፈትኑ።"}};
+const N={en:"English",am:"አማርኛ",om:"Oromoo",ti:"ትግርኛ"};
+let L=localStorage.getItem("kimem.lang")||(navigator.language||"en").slice(0,2);if(!T[L])L="en";
+const $=(i)=>document.getElementById(i);
+function lang(l){L=l;try{localStorage.setItem("kimem.lang",l)}catch(e){}document.documentElement.lang=l;
+document.querySelectorAll("[data-t]").forEach(e=>e.textContent=T[L][e.dataset.t]);
+$("langs").innerHTML=Object.keys(N).map(k=>'<button type="button" aria-pressed="'+(k===L)+'" data-l="'+k+'">'+N[k]+'</button>').join("");}
+$("langs").onclick=(e)=>{const l=e.target.dataset&&e.target.dataset.l;if(l)lang(l)};lang(L);
+$("f").onsubmit=async(e)=>{e.preventDefault();$("go").disabled=true;
+await fetch("/__kimem/setup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:$("c").value})}).catch(()=>{});poll();};
+async function poll(){let s;try{s=await (await fetch("/__kimem/state")).json()}catch(e){s=null}
+if(!s||s.step==="start"||s.step==="ready"){$("code").hidden=true;$("busy").hidden=false;$("msg").textContent=T[L].begin;$("bar").style.width="100%";
+const ok=await fetch("/box",{cache:"no-store"}).then(r=>r.ok&&!r.headers.get("x-kimem-setup")).catch(()=>false);if(ok){location.replace("/");return}setTimeout(poll,1500);return}
+if(s.step==="code"){$("code").hidden=false;$("busy").hidden=true;$("go").disabled=false;$("err").hidden=!s.error;if(s.error)$("err").textContent=T[L][s.error]||T[L].other;return}
+$("code").hidden=true;$("busy").hidden=false;$("msg").textContent=s.step==="unpack"?T[L].unpack:T[L].download+(s.total?" "+Math.floor(100*s.got/s.total)+"%":"");
+$("bar").style.width=(s.step==="unpack"?100:s.total?100*s.got/s.total:5)+"%";setTimeout(poll,700)}
+poll();
+</script></body></html>`;
+}
+
+/** The setup page until Kimem is installed; resolves with the app's folder. */
+function setup() {
+  return new Promise((resolve) => {
+    let running = false;
+    const server = http.createServer(async (req, res) => {
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("X-Kimem-Setup", "1");
+      if (req.url === "/__kimem/state") return res.end(JSON.stringify(state));
+      if (req.url === "/__kimem/setup" && req.method === "POST") {
+        let body = "";
+        for await (const c of req) body += c;
+        const code = String(JSON.parse(body || "{}").code ?? "").replace(/\D/g, "");
+        if (code.length !== 6) return res.end(JSON.stringify({ ok: false }));
+        if (!running) {
+          running = true;
+          void install(code).then((ok) => {
+            running = false;
+            if (!ok) return;
+            // The page keeps asking until Kimem itself answers on this port.
+            server.close();
+            server.closeAllConnections?.();
+            resolve(installed());
+          });
+        }
+        return res.end(JSON.stringify({ ok: true }));
+      }
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.end(setupPage());
+    });
+    server.listen(PORT, "0.0.0.0", () => say(`setup page on ${PORT}`));
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Running Kimem.
+
+/** A log file per part; an old one over 4 MB starts again (a tablet runs for months). */
+function log(name) {
+  const f = path.join(DATA, `${name}.log`);
+  try {
+    if (fs.statSync(f).size > 4 << 20) fs.renameSync(f, `${f}.old`);
+  } catch {}
+  return fs.openSync(f, "a");
+}
+
+const kids = new Set();
+let stopping = false;
+let env = {};
+
+function run(name, args, opts = {}) {
+  const fd = log(name);
+  const p = spawn(node, args, { cwd: opts.cwd ?? H, env: { ...env, ...opts.env }, stdio: ["ignore", opts.pipe ? "pipe" : fd, fd] });
+  if (opts.pipe) p.stdout.on("data", (d) => fs.writeSync(fd, d));
+  p.on("exit", () => fs.closeSync(fd));
+  return p;
+}
+
+/** Keeps one part running: started again after it stops (waiting longer each time it fails fast). */
+function keep(name, args, opts) {
+  let wait = 1000;
+  const start = () => {
+    if (stopping) return;
+    const t = Date.now();
+    const p = run(name, args, opts);
+    kids.add(p);
+    writePids();
+    p.on("exit", (code, sig) => {
+      kids.delete(p);
+      writePids();
+      if (stopping) return;
+      say(`${name} stopped (${code ?? sig}); starting it again`);
+      wait = Date.now() - t > 60_000 ? 1000 : Math.min(wait * 2, 30_000);
+      setTimeout(start, wait);
+    });
+  };
+  start();
+}
+
+function db() {
+  return new Promise((resolve, reject) => {
+    const p = run("db", [path.join(H, "db/db.mjs"), path.join(DATA, "pg"), DB_PORT], { pipe: true });
+    kids.add(p);
+    writePids();
+    let up = false;
+    p.stdout.on("data", (d) => {
+      if (!up && String(d).includes("ready")) {
+        up = true;
+        resolve(p);
+      }
+    });
+    p.on("exit", (code) => {
+      kids.delete(p);
+      if (!up) reject(new Error(`database didn't start (${code})`));
+      else if (!stopping) {
+        // Everything uses it: the app starts the whole thing again.
+        say("database stopped; starting again");
+        stopAll(75);
+      }
+    });
+  });
+}
+
+function migrate(app) {
+  return new Promise((resolve, reject) => {
+    const p = run("migrate", [path.join(app, "box/migrate.cjs")], { cwd: app });
+    p.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`migrations failed (${code})`))));
+  });
+}
+
+/** Who runs now (this launcher and its parts), so the next start can stop what a killed app left. */
+const pidFile = path.join(DATA, "pids");
+function writePids() {
+  try {
+    fs.writeFileSync(pidFile, [process.pid, ...[...kids].map((k) => k.pid)].join("\n"));
+  } catch {}
+}
+
+/**
+ * One Kimem per tablet. Android kills an app's processes together, but a launcher that crashed leaves
+ * its parts running: two databases on the same folder would break it, so they go first.
+ */
+async function stopLeftovers() {
+  const pids = read(pidFile).split("\n").map(Number).filter((p) => p > 1 && p !== process.pid);
+  let any = false;
+  for (const pid of pids) {
+    const cmd = read(`/proc/${pid}/cmdline`).replace(/\0/g, " ");
+    if (!cmd.includes(H) && !cmd.includes(HOME)) continue; // gone, or someone else's now
+    try {
+      process.kill(pid, "SIGKILL");
+      any = true;
+      say(`stopped a leftover process ${pid}`);
+    } catch {}
+  }
+  if (any) await new Promise((r) => setTimeout(r, 1000));
+}
+
+function stopAll(code) {
+  stopping = true;
+  for (const p of kids) p.kill("SIGTERM");
+  setTimeout(() => process.exit(code), 3000).unref();
+  if (!kids.size) process.exit(code);
+  let left = kids.size;
+  for (const p of kids)
+    p.on("exit", () => {
+      if (--left === 0) process.exit(code);
+    });
+}
+process.on("SIGTERM", () => stopAll(0));
+process.on("SIGINT", () => stopAll(0));
+
+await stopLeftovers();
+writePids();
+const app = installed() ?? (await setup());
+const version = path.basename(app);
+const code = read(path.join(DATA, "pair-code"));
+env = {
+  ...process.env,
+  DATABASE_URL: `postgres://postgres@127.0.0.1:${DB_PORT}/postgres`,
+  KIMEM_BOX_SECRET: secret(),
+  KIMEM_CLOUD_URL: CLOUD,
+  APP_URL: CLOUD,
+  KIMEM_MODE: "box",
+  KIMEM_TICK: "off",
+  KIMEM_VERSION: version,
+  NODE_ENV: "production",
+  ...(code ? { KIMEM_PAIR_CODE: code } : {}),
+};
+const t0 = Date.now();
+try {
+  await db();
+  say(`database up in ${Date.now() - t0} ms`);
+  await migrate(app);
+  say(`migrations done in ${Date.now() - t0} ms`);
+} catch (e) {
+  say(String(e?.message ?? e));
+  stopAll(1);
+  await new Promise(() => {});
+}
+keep("server", ["--max-old-space-size=512", path.join(app, "server.js")], {
+  cwd: app,
+  env: { PORT: String(PORT), HOSTNAME: "0.0.0.0", DATABASE_POOL_SIZE: "4" },
+});
+keep("worker", [path.join(app, "box/worker.cjs")], { cwd: app, env: { PORT: String(PORT) } });
+say(`kimem ${version} starting on ${PORT}`);

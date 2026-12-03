@@ -52,6 +52,14 @@ class Bridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun ready() = activity.runOnUiThread { activity.started() }
 
+    /** This tablet can run Kimem itself (LocalServer): 64-bit, with the runtime inside the app. */
+    @JavascriptInterface
+    fun canRunHere(): Boolean = LocalServer.available(ctx)
+
+    /** From now on this tablet runs Kimem itself; Kimem's own first screen asks for the code. */
+    @JavascriptInterface
+    fun runHere() = activity.runOnUiThread { activity.runHere() }
+
     /** A new order on this kitchen or bar screen: loud ring, and a pop-up when Kimem isn't on screen. */
     @JavascriptInterface
     fun orderAlarm(tag: String, title: String, body: String) = Alarm.order(ctx, tag, title, body, activity.onScreen)

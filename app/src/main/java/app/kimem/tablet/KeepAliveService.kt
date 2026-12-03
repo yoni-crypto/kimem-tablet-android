@@ -49,6 +49,8 @@ class KeepAliveService : Service() {
             wifiLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
                 .createWifiLock(mode, "kimem:wifi").apply { setReferenceCounted(false); acquire() }
         }
+        // Android may stop the app and start this service again by itself: Kimem on this tablet with it.
+        if (LocalServer.chosen(this)) LocalServer.start(this)
         return START_STICKY
     }
 

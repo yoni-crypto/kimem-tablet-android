@@ -158,6 +158,8 @@ class CloudActivity : Activity() {
             (u.scheme == "https" && (u.host == "kimem.app" || u.host == "www.kimem.app")) ||
                 // The restaurant's Kimem Box on its own Wi-Fi (kimem.app's offline page sends staff there).
                 ((u.scheme == "http" || u.scheme == "https") && onLan(u.host)) ||
+                // This tablet's own Kimem (LocalServer).
+                (u.scheme == "http" && u.host == "127.0.0.1" && u.port == LocalServer.PORT) ||
                 (BuildConfig.DEBUG && u.scheme == "http" && (u.host == "localhost" || u.host == "127.0.0.1"))
 
         /** A private address (10.x, 172.16-31.x, 192.168.x) or a .local name: only the restaurant's own network. */

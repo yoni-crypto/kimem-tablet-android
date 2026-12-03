@@ -4,3 +4,5 @@ app/build/
 app/src/main/assets/web/
 local.properties
 *.jks
+app/runtime/
+app/runtime.tmp/

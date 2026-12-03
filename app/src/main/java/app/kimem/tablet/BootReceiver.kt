@@ -10,7 +10,9 @@ class BootReceiver : BroadcastReceiver() {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val prefs = context.getSharedPreferences("app", Context.MODE_PRIVATE)
         // Only once it's set up (the web app has started at least once).
-        if (!prefs.getBoolean("started", false)) return
+        if (!prefs.getBoolean("started", false) && !LocalServer.chosen(context)) return
+        // Kimem on this tablet starts at once, even before the screen is unlocked.
+        if (LocalServer.chosen(context)) runCatching { KeepAliveService.start(context, hub = true) }
         runCatching {
             context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }

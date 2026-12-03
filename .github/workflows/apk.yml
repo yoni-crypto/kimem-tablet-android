@@ -28,6 +28,9 @@ jobs:
           node-version: 24
       - name: The web app from kimem.app
         run: node scripts/fetch-bundle.mjs
+      # "Kimem on this tablet": node, its libraries, PGlite (scripts/make-runtime.sh, a release here).
+      - name: The runtime for Kimem on this tablet
+        run: node scripts/fetch-runtime.mjs
 
       - uses: actions/setup-java@v5
         with:

@@ -59,6 +59,17 @@ android {
     // PGlite's files are already compressed or must be read as they are.
     androidResources { noCompress += listOf("wasm", "data", "gz", "tgz") }
 
+    // "Kimem on this tablet" (scripts/fetch-runtime.mjs): node and its libraries, PGlite, the launcher.
+    // Android runs a program only from the app's own native folder, so those files are unpacked there
+    // at install (not kept inside the APK).
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir("runtime/jniLibs")
+            assets.srcDir("runtime/assets")
+        }
+    }
+    packaging { jniLibs { useLegacyPackaging = true } }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
