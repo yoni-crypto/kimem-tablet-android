@@ -90,6 +90,14 @@ object LocalServer {
             put("KIMEM_CLOUD_URL", cloud(ctx))
             put("HOME", home.path)
             put("TMPDIR", ctx.cacheDir.path)
+            // Android has no /etc/localtime: node takes the tablet's time zone from here (night updates).
+            put("TZ", java.util.TimeZone.getDefault().id)
+            if (BuildConfig.DEBUG) {
+                ctx.getSharedPreferences("app", Context.MODE_PRIVATE).getString("devEnv", null)?.split(' ', '\n')?.forEach {
+                    val (k, v) = it.split('=', limit = 2).takeIf { kv -> kv.size == 2 && kv[0].startsWith("KIMEM_") } ?: return@forEach
+                    put(k, v)
+                }
+            }
         }
         return pb.start().also { proc = it }
     }
@@ -100,11 +108,13 @@ object LocalServer {
         return BuildConfig.CLOUD
     }
 
-    /** The launcher and the database's files, copied out of the APK once per app version. */
+    /** The launcher and the database's files, copied out of the APK once per install. */
     private fun runtime(ctx: Context, home: File): File {
         val rt = File(home, "rt")
         val stamp = File(rt, ".app-build")
-        val want = "${BuildConfig.VERSION_CODE}:${BuildConfig.VERSION_NAME}"
+        // Every install of the APK (an update, or the same version again) brings its own copy.
+        val installed = ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
+        val want = "${BuildConfig.VERSION_CODE}:${BuildConfig.VERSION_NAME}:$installed"
         if (stamp.exists() && stamp.readText() == want) return rt
         val tmp = File(home, "rt.new")
         tmp.deleteRecursively()

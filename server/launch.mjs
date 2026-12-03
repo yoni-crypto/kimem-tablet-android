@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Writable } from "node:stream";
@@ -56,10 +57,13 @@ function installed() {
 
 const state = { step: "code", got: 0, total: 0, error: "" };
 
-async function download(code) {
-  const file = path.join(HOME, "download.tar.gz");
-  const url = `${CLOUD}/api/box/image?os=android&code=${code}`;
-  const check = await fetch(`${url}&check=1`, { signal: AbortSignal.timeout(30_000) });
+/**
+ * Downloads this release of Kimem: with the pairing code the first time (`code=`), with the box's
+ * token for updates. Resumes where a dropped download stopped.
+ */
+async function download(query, headers = {}, file = path.join(HOME, "download.tar.gz")) {
+  const url = `${CLOUD}/api/box/image?os=android${query}`;
+  const check = await fetch(`${url}&check=1`, { headers, signal: AbortSignal.timeout(30_000) });
   const info = await check.json().catch(() => ({}));
   if (!check.ok) throw Object.assign(new Error(info.error ?? `kimem.app said ${check.status}`), { code: check.status });
   const version = String(info.version ?? "").replace(/[^\w.-]/g, "") || "dev";
@@ -72,7 +76,7 @@ async function download(code) {
     state.got = have;
     if (state.total && have >= state.total) break;
     try {
-      const res = await fetch(url, { headers: have ? { Range: `bytes=${have}-` } : {}, signal: AbortSignal.timeout(10 * 60_000) });
+      const res = await fetch(url, { headers: have ? { ...headers, Range: `bytes=${have}-` } : headers, signal: AbortSignal.timeout(10 * 60_000) });
       if (res.status === 416) break;
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
@@ -194,7 +198,7 @@ async function install(code) {
   try {
     state.error = "";
     state.step = "download";
-    const { file, version } = await download(code);
+    const { file, version } = await download(`&code=${code}`);
     state.step = "unpack";
     const dir = path.join(APPS, version);
     fs.rmSync(`${dir}.part`, { recursive: true, force: true });
@@ -323,22 +327,36 @@ function run(name, args, opts = {}) {
 /** Keeps one part running: started again after it stops (waiting longer each time it fails fast). */
 function keep(name, args, opts) {
   let wait = 1000;
+  let off = false;
+  let cur = null;
   const start = () => {
-    if (stopping) return;
+    if (stopping || off) return;
     const t = Date.now();
     const p = run(name, args, opts);
+    cur = p;
     kids.add(p);
     writePids();
     p.on("exit", (code, sig) => {
       kids.delete(p);
       writePids();
-      if (stopping) return;
+      if (stopping || off) return;
       say(`${name} stopped (${code ?? sig}); starting it again`);
       wait = Date.now() - t > 60_000 ? 1000 : Math.min(wait * 2, 30_000);
       setTimeout(start, wait);
     });
   };
   start();
+  return {
+    /** Stops it for good (an update); resolves once it has exited. */
+    stop: () =>
+      new Promise((resolve) => {
+        off = true;
+        if (!cur || cur.exitCode !== null || cur.signalCode !== null) return resolve();
+        cur.once("exit", () => resolve());
+        cur.kill("SIGTERM");
+        setTimeout(() => cur.kill("SIGKILL"), 10_000).unref();
+      }),
+  };
 }
 
 function db() {
@@ -409,6 +427,152 @@ async function stopLeftovers() {
   if (any) await new Promise((r) => setTimeout(r, 1000));
 }
 
+// ---------------------------------------------------------------------------------------------------
+// Updates, like a Kimem Box on Windows: "Update now" on kimem.app (the worker writes UPDATE_FILE), and
+// by itself at night (3 to 5 in the morning). The new version downloads while this one keeps running;
+// then the server and worker stop, migrations run, and the launcher exits so the app starts it again
+// on the new version. A failed download or migration leaves the old version running.
+
+const UPDATE_FILE = path.join(DATA, "update-now");
+const RESULT_FILE = path.join(DATA, "update-result.json");
+let updating = false;
+
+function result(version, ok, why = "", detail = "") {
+  const d = String(detail).replace(/[^\x20-\x7E]/g, " ").replace(/\s+/g, " ").trim().slice(-300);
+  try {
+    fs.writeFileSync(RESULT_FILE, JSON.stringify({ at: new Date().toISOString(), version, ok, why, detail: d }));
+  } catch {}
+}
+
+/** One value from the database (the box's token): Postgres' simple query, no client library here. */
+function queryOne(sqlText) {
+  return new Promise((resolve, reject) => {
+    const sock = net.connect(Number(DB_PORT), "127.0.0.1");
+    const params = Buffer.from("user\0postgres\0database\0postgres\0\0");
+    const start = Buffer.alloc(8);
+    start.writeInt32BE(8 + params.length);
+    start.writeInt32BE(196608, 4);
+    sock.write(Buffer.concat([start, params]));
+    let buf = Buffer.alloc(0);
+    let value = null;
+    let asked = false;
+    const done = (err, v) => {
+      sock.end(Buffer.from([0x58, 0, 0, 0, 4]));
+      sock.destroy();
+      err ? reject(err) : resolve(v);
+    };
+    sock.setTimeout(15_000, () => done(new Error("database didn't answer")));
+    sock.on("error", (e) => done(e));
+    sock.on("data", (d) => {
+      buf = Buffer.concat([buf, d]);
+      while (buf.length >= 5) {
+        const type = String.fromCharCode(buf[0]);
+        const len = buf.readInt32BE(1);
+        if (buf.length < 1 + len) return;
+        const body = buf.subarray(5, 1 + len);
+        buf = buf.subarray(1 + len);
+        if (type === "E") return done(new Error(body.toString("utf8").replace(/\0/g, " ").trim()));
+        if (type === "D" && body.readInt16BE(0) > 0) {
+          const n = body.readInt32BE(2);
+          value = n < 0 ? null : body.subarray(6, 6 + n).toString("utf8");
+        }
+        if (type === "Z") {
+          if (asked) return done(null, value);
+          asked = true;
+          const q = Buffer.from(`${sqlText}\0`);
+          const h = Buffer.alloc(5);
+          h[0] = 0x51;
+          h.writeInt32BE(4 + q.length, 1);
+          sock.write(Buffer.concat([h, q]));
+        }
+      }
+    });
+  });
+}
+
+let lastNight = "";
+async function updates() {
+  if (updating || stopping) return;
+  const asked = fs.existsSync(UPDATE_FILE);
+  const now = new Date();
+  const night = now.getHours() >= 3 && now.getHours() < 5 && lastNight !== now.toDateString();
+  if (!asked && !night) return;
+  if (night) lastNight = now.toDateString();
+  updating = true;
+  try {
+    await update(asked);
+  } catch (e) {
+    say("update:", e.message);
+  } finally {
+    fs.rmSync(UPDATE_FILE, { force: true });
+    updating = false;
+  }
+}
+
+async function update(asked) {
+  const token = await queryOne("select token from kimem_node").catch(() => null);
+  if (!token) return say("update: not paired yet");
+  const headers = { Authorization: `Bearer ${token}` };
+  const check = await fetch(`${CLOUD}/api/box/image?os=android&check=1`, { headers, signal: AbortSignal.timeout(30_000) }).catch(() => null);
+  const want = String((await check?.json().catch(() => ({})))?.version ?? "").replace(/[^\w.-]/g, "");
+  if (!check?.ok || !want) return say("update: kimem.app not reachable");
+  if (want === version) return asked && say(`update: already on ${version}`);
+  // A version that failed here is tried again only when asked ("Try again" on kimem.app), not nightly.
+  const last = (() => {
+    try {
+      return JSON.parse(read(RESULT_FILE));
+    } catch {
+      return null;
+    }
+  })();
+  if (!asked && last && last.version === want && !last.ok && last.why !== "download") return say(`update: ${want} failed before; waiting for "Try again"`);
+  // The download and the unpacked copy need room next to the running version (about 30 + 140 MB).
+  const free = (() => {
+    try {
+      const st = fs.statfsSync(HOME);
+      return st.bavail * st.bsize;
+    } catch {
+      return Infinity;
+    }
+  })();
+  if (free < 400 << 20) {
+    result(want, false, "space", `${Math.round(free / 1048576)} MB free`);
+    return say(`update: only ${Math.round(free / 1048576)} MB free, staying on ${version}`);
+  }
+  say(`update: ${version} -> ${want}${asked ? " (asked on kimem.app)" : ""}`);
+  const dir = path.join(APPS, want);
+  try {
+    const { file } = await download("", headers, path.join(HOME, "update.tar.gz"));
+    fs.rmSync(`${dir}.part`, { recursive: true, force: true });
+    await untar(file, `${dir}.part`);
+    if (!fs.existsSync(path.join(`${dir}.part`, "package.json"))) throw new Error("the download isn't Kimem");
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.renameSync(`${dir}.part`, dir);
+    fs.rmSync(file, { force: true });
+    fs.rmSync(`${file}.version`, { force: true });
+  } catch (e) {
+    fs.rmSync(`${dir}.part`, { recursive: true, force: true });
+    result(want, false, "download", e.message);
+    return say("update: download failed, staying on", version, e.message);
+  }
+  // Nobody may write while the database changes shape.
+  await Promise.all(parts.map((p) => p.stop()));
+  try {
+    await migrate(dir, want);
+  } catch (e) {
+    result(want, false, "migrate", read(path.join(DATA, "migrate.log")).slice(-300));
+    say("update: migrations failed, back to", version);
+    return stopAll(0);
+  }
+  fs.writeFileSync(path.join(APPS, "current"), want);
+  fs.writeFileSync(path.join(DATA, "updated-from"), version);
+  result(want, true);
+  // Keeps this version and the one before it; older ones go.
+  for (const v of fs.readdirSync(APPS)) if (v !== want && v !== version && v !== "current") fs.rmSync(path.join(APPS, v), { recursive: true, force: true });
+  say(`update: ${want} ready, starting again`);
+  stopAll(0);
+}
+
 function stopAll(code) {
   stopping = true;
   for (const p of kids) p.kill("SIGTERM");
@@ -450,9 +614,44 @@ try {
   stopAll(1);
   await new Promise(() => {});
 }
-keep("server", ["--max-old-space-size=512", path.join(app, "server.js")], {
-  cwd: app,
-  env: { PORT: String(PORT), HOSTNAME: "0.0.0.0", DATABASE_POOL_SIZE: "4" },
-});
-keep("worker", [path.join(app, "box/worker.cjs")], { cwd: app, env: { PORT: String(PORT) } });
+const parts = [
+  keep("server", ["--max-old-space-size=512", path.join(app, "server.js")], {
+    cwd: app,
+    env: { PORT: String(PORT), HOSTNAME: "0.0.0.0", DATABASE_POOL_SIZE: "4" },
+  }),
+  keep("worker", [path.join(app, "box/worker.cjs")], { cwd: app, env: { PORT: String(PORT), KIMEM_UPDATE_FILE: UPDATE_FILE } }),
+];
 say(`kimem ${version} starting on ${PORT}`);
+setInterval(() => void updates(), 30_000).unref();
+
+// Just updated: the new version must answer within 3 minutes, or the one before it comes back.
+const from = read(path.join(DATA, "updated-from"));
+if (from && from !== version && fs.existsSync(path.join(APPS, from, "package.json"))) {
+  const until = Date.now() + 180_000;
+  for (;;) {
+    const ok = await fetch(`http://127.0.0.1:${PORT}/api/ready`, { signal: AbortSignal.timeout(5000) }).then((r) => r.ok).catch(() => false);
+    if (ok) {
+      fs.rmSync(path.join(DATA, "updated-from"), { force: true });
+      say(`update: ${version} is up`);
+      break;
+    }
+    if (Date.now() > until) {
+      result(version, false, "start", read(path.join(DATA, "server.log")).slice(-300));
+      fs.writeFileSync(path.join(APPS, "current"), from);
+      fs.rmSync(path.join(DATA, "updated-from"), { force: true });
+      say(`update: ${version} didn't start, back to ${from}`);
+      stopAll(0);
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+} else fs.rmSync(path.join(DATA, "updated-from"), { force: true });
+
+// Room on the tablet: only this version and (just after an update) the one before it stay; a version
+// that failed and half-done downloads go.
+if (!stopping) {
+  const keepToo = read(path.join(DATA, "updated-from"));
+  for (const v of fs.readdirSync(APPS)) if (v !== version && v !== keepToo && v !== "current") fs.rmSync(path.join(APPS, v), { recursive: true, force: true });
+  fs.rmSync(path.join(HOME, "update.tar.gz"), { force: true });
+  fs.rmSync(path.join(HOME, "update.tar.gz.version"), { force: true });
+}

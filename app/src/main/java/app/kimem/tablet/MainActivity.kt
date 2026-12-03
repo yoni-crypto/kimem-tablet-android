@@ -174,6 +174,8 @@ class MainActivity : Activity() {
         val c = intent?.getStringExtra("cloud")
         if (c != null && Regex("^http://(localhost|127\\.0\\.0\\.1):\\d{2,5}$").matches(c)) getSharedPreferences("app", MODE_PRIVATE).edit().putString("devCloud", c).apply()
         if (intent?.getBooleanExtra("runHere", false) == true) LocalServer.choose(this)
+        // Test settings for Kimem on this tablet, e.g. --es env KIMEM_TAKEOVER_MS=10000 ("" clears them).
+        intent?.getStringExtra("env")?.let { getSharedPreferences("app", MODE_PRIVATE).edit().putString("devEnv", it).apply() }
     }
 
     // Debug: "--ez die true" ends the app's process the way Android's low-memory killer does (tests).
