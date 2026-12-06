@@ -38,6 +38,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.content.res.ResourcesCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -160,7 +161,7 @@ class MainActivity : Activity() {
         val port = prefs.getInt("mainPort", LocalServer.PORT)
         origin = "http://$host:$port"
         keepAwake(tablet())
-        web.loadUrl("$origin/app")
+        open("$origin/app")
         startHealth()
     }
 
@@ -176,7 +177,7 @@ class MainActivity : Activity() {
             main.post {
                 if (isDestroyed || mode != "main") return@post
                 hideStarting()
-                web.loadUrl("${LocalServer.ORIGIN}/app")
+                open("${LocalServer.ORIGIN}/app")
                 startHealth()
                 announce()
             }
@@ -187,8 +188,24 @@ class MainActivity : Activity() {
         stopHealth()
         origin = BuildConfig.CLOUD
         keepAwake(tablet())
-        web.loadUrl("${BuildConfig.CLOUD}/app")
+        open("${BuildConfig.CLOUD}/app")
     }
+
+    /** Opens one of Kimem's pages, in the language picked on the start page unless Kimem already has one. */
+    private fun open(url: String) {
+        val o = origin ?: return web.loadUrl(url)
+        val l = prefs.getString("lang", "") ?: ""
+        val cookies = CookieManager.getInstance()
+        if (l.isNotEmpty() && (prefs.getBoolean("langPicked", false) || cookies.getCookie(o)?.contains("kimem-lang=") != true)) {
+            cookies.setCookie(o, "kimem-lang=$l; Path=/; Max-Age=31536000")
+            prefs.edit().putBoolean("langPicked", false).apply()
+        }
+        lastGood = null
+        web.loadUrl(url)
+    }
+
+    /** The last of Kimem's pages that loaded, to go back to when the Main answers again. */
+    private var lastGood: String? = null
 
     /** Once Kimem here is paired, the other devices can find it on the Wi-Fi by its box id and name. */
     private fun announce() {
@@ -240,8 +257,10 @@ class MainActivity : Activity() {
                 discovery.look(false)
                 hideBar()
                 // The page may have failed while the Main was away: load it again where it was.
-                if (pageFailed) web.reload()
-                pageFailed = false
+                if (pageFailed) {
+                    pageFailed = false
+                    origin?.let { web.loadUrl(lastGood ?: "$it/app") }
+                }
             }
             return
         }
@@ -288,6 +307,8 @@ class MainActivity : Activity() {
             else -> return hideBar()
         }
         bar.text = text
+        // Kimem's own letters, not the phone's (Samsung phones may have a handwriting font set).
+        bar.typeface = runCatching { ResourcesCompat.getFont(this, if (barLang() in listOf("am", "ti")) R.font.noto_ethiopic else R.font.geist) }.getOrNull()
         bar.setTextColor(fg)
         bar.background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(bg) }
         bar.visibility = View.VISIBLE
@@ -306,9 +327,12 @@ class MainActivity : Activity() {
     }
 
     /** The bar's words, in the language the device is set to (the pages have their own). */
-    private fun s(en: String): String {
-        val lang = resources.configuration.locales[0].language
-        return BAR[lang]?.get(en) ?: en
+    private fun s(en: String): String = BAR[barLang()]?.get(en) ?: en
+
+    private fun barLang(): String {
+        val fromKimem = origin?.let { CookieManager.getInstance().getCookie(it) }
+            ?.split(";")?.map { it.trim() }?.firstOrNull { it.startsWith("kimem-lang=") }?.substringAfter("=")
+        return fromKimem ?: prefs.getString("lang", "")?.ifEmpty { null } ?: resources.configuration.locales[0].language
     }
 
     // ------------------------------------------------------------------------------------------------
@@ -374,6 +398,13 @@ class MainActivity : Activity() {
             }
         }
 
+        /** The language picked on the start page (picked = tapped now, not just remembered). */
+        @android.webkit.JavascriptInterface
+        fun lang(code: String, picked: Boolean) {
+            if (!ok() || code !in listOf("en", "am", "om", "ti")) return
+            prefs.edit().putString("lang", code).apply { if (picked) putBoolean("langPicked", true) }.apply()
+        }
+
         @android.webkit.JavascriptInterface
         fun resume() {
             if (ok()) main.post { openChosen() }
@@ -415,9 +446,16 @@ class MainActivity : Activity() {
             current = url ?: ""
         }
 
+        override fun onPageFinished(view: WebView, url: String?) {
+            val o = origin
+            if (!pageFailed && o != null && url != null && url.startsWith(o)) lastGood = url
+        }
+
         override fun onReceivedError(view: WebView, req: WebResourceRequest, error: WebResourceError) {
             if (!req.isForMainFrame || origin == null) return
             pageFailed = true
+            // Not Android's grey error page: Kimem's background with a spinner, the bar says what's going on.
+            main.post { view.loadDataWithBaseURL(null, WAITING, "text/html", "utf-8", null) }
             // Check at once rather than at the next beat.
             misses = 1
             main.post { if (origin != null) { val o = origin; Thread { val ok = get("$o/api/ready", 3000) != null; main.post { if (origin == o) healthResult(ok) } }.start() } }
@@ -573,6 +611,11 @@ class MainActivity : Activity() {
         const val START_ORIGIN = "https://$HOST/start/"
         const val START = "${START_ORIGIN}index.html"
         private const val PICK = 42
+
+        /** Shown instead of a page that couldn't load, until the Main answers again. */
+        const val WAITING = "<!doctype html><meta name=viewport content='width=device-width'><style>html,body{margin:0;height:100%;background:#fafaf8}" +
+            "div{position:fixed;top:50%;left:50%;width:22px;height:22px;margin:-11px;border-radius:50%;border:2px solid #d6d3cc;border-top-color:#1f6f54;animation:s .8s linear infinite}" +
+            "@keyframes s{to{transform:rotate(360deg)}}</style><div></div>"
 
         // kimem.app's colours (src/app/globals.css).
         val BG = Color.parseColor("#FAFAF8")

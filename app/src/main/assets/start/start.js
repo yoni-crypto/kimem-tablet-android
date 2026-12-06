@@ -23,6 +23,7 @@ const T = {
     "The first time it needs internet for a few minutes: you'll type the 6-digit code from kimem.app → Settings → Kimem Box.": "የመጀመሪያው ጊዜ ለጥቂት ደቂቃዎች ኢንተርኔት ያስፈልገዋል፤ ከ kimem.app → ማስተካከያ → ቅመም ቦክስ የሚገኘውን ባለ 6 አሃዝ ኮድ ይጽፋሉ።",
     "After that it works with no internet. It sends the day to kimem.app whenever the internet is there.": "ከዚያ በኋላ ያለ ኢንተርኔት ይሠራል። ኢንተርኔት ሲኖር የቀኑን ሥራ ወደ kimem.app ይልካል።",
     "On Wi-Fi: {name}": "ዋይፋይ፦ {name}",
+    "Connected to Wi-Fi.": "ከዋይፋይ ጋር ተገናኝቷል።",
     "Not on Wi-Fi. Join the restaurant's Wi-Fi or the Main's hotspot first.": "ዋይፋይ ላይ አይደለም። መጀመሪያ የምግብ ቤቱን ዋይፋይ ወይም የዋናውን ሆትስፖት ይቀላቀሉ።",
     "Connecting…": "በማገናኘት ላይ…",
     "No Kimem at that address. Check the numbers on the Main's screen.": "በዚያ አድራሻ ቅመም የለም። በዋናው ገጽ ላይ ያሉትን ቁጥሮች ያረጋግጡ።",
@@ -50,6 +51,7 @@ const T = {
     "The first time it needs internet for a few minutes: you'll type the 6-digit code from kimem.app → Settings → Kimem Box.": "Yeroo jalqabaa daqiiqaa muraasaaf interneetii barbaada: koodii lakkoofsa 6 kimem.app → Qindaa'ina → Kimem Box irraa barreessitu.",
     "After that it works with no internet. It sends the day to kimem.app whenever the internet is there.": "Sana booda interneetii malee hojjeta. Yeroo interneetiin jiru hojii guyyaa kimem.app tti erga.",
     "On Wi-Fi: {name}": "Wi-Fi: {name}",
+    "Connected to Wi-Fi.": "Wi-Fi'n wal qunnameera.",
     "Not on Wi-Fi. Join the restaurant's Wi-Fi or the Main's hotspot first.": "Wi-Fi irra hin jiru. Dura Wi-Fi mana nyaataa ykn hotspot Isa Ijoo seenaa.",
     "Connecting…": "Walqunnamsiisaa jira…",
     "No Kimem at that address. Check the numbers on the Main's screen.": "Teessoo sana irratti Kimem hin jiru. Lakkoofsota fuula Isa Ijoo irra jiran mirkaneessaa.",
@@ -77,6 +79,7 @@ const T = {
     "The first time it needs internet for a few minutes: you'll type the 6-digit code from kimem.app → Settings → Kimem Box.": "ናይ መጀመርታ ግዜ ንሒደት ደቓይቕ ኢንተርነት የድልዮ፤ ካብ kimem.app → ምትዕርራይ → ቅመም ቦክስ ዘሎ 6 ኣሃዝ ኮድ ትጽሕፉ።",
     "After that it works with no internet. It sends the day to kimem.app whenever the internet is there.": "ድሕሪኡ ብዘይ ኢንተርነት ይሰርሕ። ኢንተርነት ምስ ዝህሉ ስራሕ መዓልቲ ናብ kimem.app ይሰድድ።",
     "On Wi-Fi: {name}": "ዋይፋይ፦ {name}",
+    "Connected to Wi-Fi.": "ምስ ዋይፋይ ተራኺቡ።",
     "Not on Wi-Fi. Join the restaurant's Wi-Fi or the Main's hotspot first.": "ኣብ ዋይፋይ የለን። መጀመርታ ዋይፋይ እቲ ቤት መግቢ ወይ ሆትስፖት እቲ ቀንዲ ተጸንበሩ።",
     "Connecting…": "የራኽብ ኣሎ…",
     "No Kimem at that address. Check the numbers on the Main's screen.": "ኣብቲ ኣድራሻ ቅመም የለን። ኣብ ገጽ እቲ ቀንዲ ዘለዉ ቁጽርታት ኣረጋግጹ።",
@@ -101,6 +104,7 @@ function pickLang() {
   return T[l] ? l : "en";
 }
 let lang = pickLang();
+native?.lang?.(lang, false);
 const t = (s, v = {}) => ((lang !== "en" && T[lang][s]) || s).replace(/\{(\w+)\}/g, (_, k) => v[k] ?? "");
 
 function paint() {
@@ -116,6 +120,8 @@ function paint() {
         try {
           localStorage.setItem("lang", code);
         } catch {}
+        // Kimem's pages open in the same language (and the app's bar speaks it).
+        native?.lang?.(code, true);
         paint();
       };
       return b;
@@ -134,7 +140,8 @@ function show(id) {
 }
 
 function wifi() {
-  $("wifi").textContent = info.wifi ? t("On Wi-Fi: {name}", { name: info.wifi }) : t("Not on Wi-Fi. Join the restaurant's Wi-Fi or the Main's hotspot first.");
+  // Android hides the network's name from apps without location access; it says "Wi-Fi" then.
+  $("wifi").textContent = info.wifi === "Wi-Fi" ? t("Connected to Wi-Fi.") : info.wifi ? t("On Wi-Fi: {name}", { name: info.wifi }) : t("Not on Wi-Fi. Join the restaurant's Wi-Fi or the Main's hotspot first.");
 }
 
 // Opened from Kimem (Back at its first page): a way straight back to where it was.
