@@ -160,7 +160,7 @@ class MainActivity : Activity() {
         val port = prefs.getInt("mainPort", LocalServer.PORT)
         origin = "http://$host:$port"
         keepAwake(tablet())
-        web.loadUrl("$origin/")
+        web.loadUrl("$origin/app")
         startHealth()
     }
 
@@ -176,7 +176,7 @@ class MainActivity : Activity() {
             main.post {
                 if (isDestroyed || mode != "main") return@post
                 hideStarting()
-                web.loadUrl("${LocalServer.ORIGIN}/")
+                web.loadUrl("${LocalServer.ORIGIN}/app")
                 startHealth()
                 announce()
             }
