@@ -2,12 +2,6 @@
 <resources>
     <string name="app_name">Kimem</string>
     <string name="running">Kimem is running</string>
-    <string name="running_hub">Main tablet: staff tablets connect to this one.</string>
-    <string name="running_peer">Connected to the main tablet when it\'s in reach.</string>
+    <string name="running_hub">This is the Main: the other phones and tablets connect to it. Keep it plugged in.</string>
     <string name="channel">Kimem running</string>
-    <string name="channel_orders">New orders</string>
-    <string name="channel_orders_about">Rings loudly for every new order on a kitchen or bar screen.</string>
-    <string name="closed_title">Kimem is closed</string>
-    <string name="closed_peer">New orders can\'t reach this device. Tap to open Kimem again.</string>
-    <string name="closed_hub">This is the main tablet: the other tablets and the kitchen can\'t get orders. Tap to open Kimem again.</string>
 </resources>

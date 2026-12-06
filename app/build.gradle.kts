@@ -19,9 +19,6 @@ android {
         targetSdk = 35
         versionCode = build
         versionName = version
-        // The web app inside (scripts/fetch-bundle.mjs): its own build number, from kimem.app.
-        buildConfigField("int", "WEB_BUILD", System.getenv("KIMEM_WEB_BUILD") ?: build.toString())
-        buildConfigField("String", "WEB_VERSION", "\"${System.getenv("KIMEM_WEB_VERSION") ?: version}\"")
         buildConfigField("String", "CLOUD", "\"${System.getenv("KIMEM_CLOUD") ?: "https://kimem.app"}\"")
     }
 
@@ -56,8 +53,8 @@ android {
         checkReleaseBuilds = false
     }
 
-    // PGlite's files are already compressed or must be read as they are.
-    androidResources { noCompress += listOf("wasm", "data", "gz", "tgz") }
+    // The Main's database files (PGlite) are already compressed or must be read as they are.
+    androidResources { noCompress += listOf("wasm", "data", "gz", "tgz", "woff2", "webp") }
 
     // "Kimem on this tablet" (scripts/fetch-runtime.mjs): node and its libraries, PGlite, the launcher.
     // Android runs a program only from the app's own native folder, so those files are unpacked there
@@ -86,8 +83,6 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.webkit:webkit:1.12.1")
-    implementation("org.java-websocket:Java-WebSocket:1.5.7")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.bouncycastle:bcprov-jdk18on:1.78.1")
-    implementation("com.google.android.gms:play-services-nearby:19.3.0")
 }

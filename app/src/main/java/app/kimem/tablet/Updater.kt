@@ -1,6 +1,11 @@
 package app.kimem.tablet
 
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
 import android.util.Log
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -10,12 +15,13 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Updates without the Play Store (docs/TABLET.md → Updates). When there's internet, every 30 minutes:
- * ask kimem.app for the newest web bundle and app, download what's newer, check its sha256 and
- * signature, then tell the web app. The web app switches to a new bundle at a quiet moment; a new APK
- * waits for a manager to tap Install (Android asks once more).
+ * App updates without the Play Store, and gentle on the restaurant's internet: kimem.app is asked a few
+ * times a day, and a new APK is downloaded only on Wi-Fi while the device is charging (in practice at
+ * night). It is kept only if its sha256 and signature check out; then [ready] puts "Update ready" in
+ * the app's bar, and Android asks once more before installing. The pages themselves are never
+ * downloaded: they come from the Main or kimem.app.
  */
-class Updater(private val context: Context, private val bundles: Bundles, private val emit: (JSONObject) -> Unit) {
+class Updater(private val context: Context, private val ready: () -> Unit) {
     private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
     private val worker = Executors.newSingleThreadScheduledExecutor()
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
@@ -27,71 +33,51 @@ class Updater(private val context: Context, private val bundles: Bundles, privat
             val b = prefs.getInt("apk", 0)
             return if (b > BuildConfig.VERSION_CODE && apkFile.exists()) b else 0
         }
-    val pendingApkVersion get() = prefs.getString("apkVersion", "") ?: ""
 
     fun start() {
-        worker.scheduleWithFixedDelay({ check() }, 20, 30 * 60, TimeUnit.SECONDS)
+        if (pendingApk > 0) ready()
+        // Every 30 minutes it looks whether it may (Wi-Fi + charging) and whether it's been 6 hours.
+        worker.scheduleWithFixedDelay({ check() }, 60, 30 * 60, TimeUnit.SECONDS)
     }
 
-    fun checkSoon() {
-        worker.execute { check() }
-    }
-
-    private fun manifest(kind: String): JSONObject? {
-        val req = Request.Builder().url("${BuildConfig.CLOUD}/api/tablet/release?kind=$kind").build()
-        http.newCall(req).execute().use { r ->
-            if (r.code != 200) return null
-            return JSONObject(r.body?.string() ?: return null)
-        }
-    }
-
-    private fun download(url: String, to: File): Boolean {
-        val req = Request.Builder().url(if (url.startsWith("http")) url else "${BuildConfig.CLOUD}$url").build()
-        http.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) return false
-            val tmp = File(to.path + ".part")
-            r.body?.byteStream()?.use { input -> tmp.outputStream().use { input.copyTo(it) } } ?: return false
-            return tmp.renameTo(to)
-        }
-    }
-
-    /** Download into `to`, then keep it only if sha256 and signature match the manifest. */
-    private fun fetchChecked(m: JSONObject, kind: String, to: File): Boolean {
-        if (!download(m.getString("url"), to)) return false
-        val ok = Release.sha256(to) == m.getString("sha256") &&
-            Release.verify(kind, m.getInt("build"), m.getString("version"), m.getString("sha256"), m.getString("signature"))
-        if (!ok) {
-            Log.w(TAG, "$kind ${m.optInt("build")} failed the signature check, thrown away")
-            to.delete()
-        }
-        return ok
+    private fun mayDownload(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return false
+        val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false
+        return battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
     }
 
     @Synchronized
     private fun check() {
         try {
-            manifest("bundle")?.let { m ->
-                val build = m.getInt("build")
-                if (build > bundles.newest && build != bundles.bad) {
-                    val zip = File(context.cacheDir, "bundle-$build.zip")
-                    if (fetchChecked(m, "bundle", zip)) {
-                        bundles.install(zip, build, m.getString("version"))
-                        zip.delete()
-                        emit(JSONObject().put("t", "update").put("kind", "bundle").put("build", build).put("version", m.getString("version")))
-                    }
-                }
+            if (System.currentTimeMillis() - prefs.getLong("checkedAt", 0) < 6 * 3_600_000L) return
+            if (!mayDownload()) return
+            prefs.edit().putLong("checkedAt", System.currentTimeMillis()).apply()
+            val m = http.newCall(Request.Builder().url("${BuildConfig.CLOUD}/api/tablet/release?kind=apk").build()).execute().use { r ->
+                if (r.code != 200) return
+                JSONObject(r.body?.string() ?: return)
             }
-            manifest("apk")?.let { m ->
-                val build = m.getInt("build")
-                if (build > BuildConfig.VERSION_CODE && build > pendingApk) {
-                    if (fetchChecked(m, "apk", apkFile)) {
-                        prefs.edit().putInt("apk", build).putString("apkVersion", m.getString("version")).apply()
-                        emit(JSONObject().put("t", "update").put("kind", "apk").put("build", build).put("version", m.getString("version")))
-                    }
-                }
+            val build = m.getInt("build")
+            if (build <= BuildConfig.VERSION_CODE || build <= pendingApk) return
+            val url = m.getString("url").let { if (it.startsWith("http")) it else "${BuildConfig.CLOUD}$it" }
+            val tmp = File(apkFile.path + ".part")
+            http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                if (!r.isSuccessful) return
+                r.body?.byteStream()?.use { input -> tmp.outputStream().use { input.copyTo(it) } } ?: return
             }
+            val ok = Release.sha256(tmp) == m.getString("sha256") &&
+                Release.verify("apk", build, m.getString("version"), m.getString("sha256"), m.getString("signature"))
+            if (!ok) {
+                Log.w(TAG, "apk $build failed the signature check, thrown away")
+                tmp.delete()
+                return
+            }
+            tmp.renameTo(apkFile)
+            prefs.edit().putInt("apk", build).putString("apkVersion", m.getString("version")).apply()
+            ready()
         } catch (e: Exception) {
-            // No internet, kimem.app busy: try again next time.
+            // No internet, kimem.app busy: next time.
             Log.i(TAG, "update check: ${e.message}")
         }
     }

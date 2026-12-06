@@ -1,0 +1,217 @@
+// The app's own first screen: how this device works (join the Main, be the Main, or kimem.app).
+// Everything after it is kimem.app's own pages. Talks to Android through window.KimemShell; Android
+// answers through window.__shell(event).
+"use strict";
+
+const T = {
+  am: {
+    "How will this device work?": "ይህ መሣሪያ እንዴት ይሥራ?",
+    "Pick once. You can change it later from this screen.": "አንዴ ይምረጡ። በኋላ ከዚህ ገጽ መቀየር ይቻላል።",
+    "Join the Main": "ከዋናው ጋር ይገናኙ",
+    "Use the Main's screens over the Wi-Fi. For waiters, the kitchen, the bar and the cashier.": "የዋናውን ገጾች በዋይፋይ ይጠቀሙ። ለአስተናጋጆች፣ ለወጥ ቤት፣ ለባር እና ለገንዘብ ተቀባይ።",
+    "Make this the Main": "ይህን ዋና አድርግ",
+    "Kimem runs on this device and the others connect to it. Pick the one that stays on and plugged in all day.": "ቅመም በዚህ መሣሪያ ላይ ይሠራል፣ ሌሎቹም ከሱ ጋር ይገናኛሉ። ቀኑን ሙሉ በርቶ ቻርጅ ላይ የሚቆየውን ይምረጡ።",
+    "Use kimem.app": "kimem.app ይጠቀሙ",
+    "Over the internet, with no Main. The same as opening Kimem in Chrome.": "በኢንተርኔት፣ ያለ ዋና። ቅመምን በክሮም እንደ መክፈት ነው።",
+    "Back": "ተመለስ",
+    "Find the Main": "ዋናውን ፈልግ",
+    "Searching for the Main on this Wi-Fi…": "በዚህ ዋይፋይ ላይ ዋናውን በመፈለግ ላይ…",
+    "Nothing found? On the Main, open Kimem: its address is on the screen. Type it here.": "ምንም አልተገኘም? በዋናው ላይ ቅመምን ይክፈቱ፤ አድራሻው ገጹ ላይ አለ። እዚህ ይጻፉት።",
+    "The Main's address": "የዋናው አድራሻ",
+    "Connect": "አገናኝ",
+    "Keep it plugged in and switched on all through service. If it goes off, the other devices wait until it's back.": "በሥራ ሰዓት ሁሉ ቻርጅ ላይ እና በርቶ ያቆዩት። ከጠፋ ሌሎቹ መሣሪያዎች እስኪመለስ ይጠብቃሉ።",
+    "The first time it needs internet for a few minutes: you'll type the 6-digit code from kimem.app → Settings → Kimem Box.": "የመጀመሪያው ጊዜ ለጥቂት ደቂቃዎች ኢንተርኔት ያስፈልገዋል፤ ከ kimem.app → ማስተካከያ → ቅመም ቦክስ የሚገኘውን ባለ 6 አሃዝ ኮድ ይጽፋሉ።",
+    "After that it works with no internet. It sends the day to kimem.app whenever the internet is there.": "ከዚያ በኋላ ያለ ኢንተርኔት ይሠራል። ኢንተርኔት ሲኖር የቀኑን ሥራ ወደ kimem.app ይልካል።",
+    "On Wi-Fi: {name}": "ዋይፋይ፦ {name}",
+    "Not on Wi-Fi. Join the restaurant's Wi-Fi or the Main's hotspot first.": "ዋይፋይ ላይ አይደለም። መጀመሪያ የምግብ ቤቱን ዋይፋይ ወይም የዋናውን ሆትስፖት ይቀላቀሉ።",
+    "Connecting…": "በማገናኘት ላይ…",
+    "No Kimem at that address. Check the numbers on the Main's screen.": "በዚያ አድራሻ ቅመም የለም። በዋናው ገጽ ላይ ያሉትን ቁጥሮች ያረጋግጡ።",
+    "This device can't be the Main: it needs a 64-bit Android with at least 3 GB of memory. It can join the Main.": "ይህ መሣሪያ ዋና መሆን አይችልም፤ ቢያንስ 3 GB ሚሞሪ ያለው 64-bit አንድሮይድ ያስፈልጋል። ከዋናው ጋር መገናኘት ይችላል።",
+    "Back to {name}": "ወደ {name} ተመለስ",
+    "kimem.app": "kimem.app",
+    "this device's Kimem": "የዚህ መሣሪያ ቅመም",
+  },
+  om: {
+    "How will this device work?": "Meeshaan kun akkamitti hojjeta?",
+    "Pick once. You can change it later from this screen.": "Al tokko filadhaa. Booda fuula kana irraa jijjiiruun ni danda'ama.",
+    "Join the Main": "Isa Ijoo wajjin walqunnamaa",
+    "Use the Main's screens over the Wi-Fi. For waiters, the kitchen, the bar and the cashier.": "Fuulota Isa Ijoo Wi-Fi irraan fayyadamaa. Tajaajiltootaaf, kushinaaf, baaraaf fi qarshii fudhataaf.",
+    "Make this the Main": "Kana Isa Ijoo godhi",
+    "Kimem runs on this device and the others connect to it. Pick the one that stays on and plugged in all day.": "Kimem meeshaa kana irratti hojjeta, kanneen biroonis isatti walqunnamu. Isa guyyaa guutuu banamee chaarjii irra turu filadhaa.",
+    "Use kimem.app": "kimem.app fayyadamaa",
+    "Over the internet, with no Main. The same as opening Kimem in Chrome.": "Interneetiin, Isa Ijoo malee. Kimem Chrome keessatti banuu wajjin tokko.",
+    "Back": "Deebi'i",
+    "Find the Main": "Isa Ijoo barbaadi",
+    "Searching for the Main on this Wi-Fi…": "Wi-Fi kana irratti Isa Ijoo barbaadaa jira…",
+    "Nothing found? On the Main, open Kimem: its address is on the screen. Type it here.": "Homtuu hin argamne? Isa Ijoo irratti Kimem bani: teessoon isaa fuula irra jira. Asitti barreessi.",
+    "The Main's address": "Teessoo Isa Ijoo",
+    "Connect": "Walqunnamsiisi",
+    "Keep it plugged in and switched on all through service. If it goes off, the other devices wait until it's back.": "Yeroo tajaajilaa guutuu chaarjii irratti fi banamee haa turu. Yoo dhaame, meeshaaleen biroo hanga inni deebi'utti eegu.",
+    "The first time it needs internet for a few minutes: you'll type the 6-digit code from kimem.app → Settings → Kimem Box.": "Yeroo jalqabaa daqiiqaa muraasaaf interneetii barbaada: koodii lakkoofsa 6 kimem.app → Qindaa'ina → Kimem Box irraa barreessitu.",
+    "After that it works with no internet. It sends the day to kimem.app whenever the internet is there.": "Sana booda interneetii malee hojjeta. Yeroo interneetiin jiru hojii guyyaa kimem.app tti erga.",
+    "On Wi-Fi: {name}": "Wi-Fi: {name}",
+    "Not on Wi-Fi. Join the restaurant's Wi-Fi or the Main's hotspot first.": "Wi-Fi irra hin jiru. Dura Wi-Fi mana nyaataa ykn hotspot Isa Ijoo seenaa.",
+    "Connecting…": "Walqunnamsiisaa jira…",
+    "No Kimem at that address. Check the numbers on the Main's screen.": "Teessoo sana irratti Kimem hin jiru. Lakkoofsota fuula Isa Ijoo irra jiran mirkaneessaa.",
+    "This device can't be the Main: it needs a 64-bit Android with at least 3 GB of memory. It can join the Main.": "Meeshaan kun Isa Ijoo ta'uu hin danda'u: Android 64-bit yoo xiqqaate 3 GB qabu barbaachisa. Isa Ijoo wajjin walqunnamuu ni danda'a.",
+    "Back to {name}": "Gara {name} deebi'i",
+    "kimem.app": "kimem.app",
+    "this device's Kimem": "Kimem meeshaa kanaa",
+  },
+  ti: {
+    "How will this device work?": "እዚ መሳርሒ ብኸመይ ይሰርሕ?",
+    "Pick once. You can change it later from this screen.": "ሓንሳብ ምረጹ። ደሓር ካብዚ ገጽ ክቕየር ይኽእል።",
+    "Join the Main": "ምስ እቲ ቀንዲ ተራኸቡ",
+    "Use the Main's screens over the Wi-Fi. For waiters, the kitchen, the bar and the cashier.": "ገጻት እቲ ቀንዲ ብዋይፋይ ተጠቐሙ። ንኣሰርሕቲ፣ ንኽሽነ፣ ንባርን ንገንዘብ ተቐባልን።",
+    "Make this the Main": "ነዚ ቀንዲ ግበሮ",
+    "Kimem runs on this device and the others connect to it. Pick the one that stays on and plugged in all day.": "ቅመም ኣብዚ መሳርሒ ይሰርሕ፣ እቶም ካልኦት ድማ ምስኡ ይራኸቡ። እቲ ምሉእ መዓልቲ ተወሊዑ ቻርጅ ዝጸንሕ ምረጹ።",
+    "Use kimem.app": "kimem.app ተጠቐሙ",
+    "Over the internet, with no Main. The same as opening Kimem in Chrome.": "ብኢንተርነት፣ ብዘይ ቀንዲ። ቅመም ብክሮም ምኽፋት እዩ።",
+    "Back": "ተመለስ",
+    "Find the Main": "ነቲ ቀንዲ ድለዩ",
+    "Searching for the Main on this Wi-Fi…": "ኣብዚ ዋይፋይ ነቲ ቀንዲ ይደሊ ኣሎ…",
+    "Nothing found? On the Main, open Kimem: its address is on the screen. Type it here.": "ዋላ ሓደ ኣይተረኽበን? ኣብቲ ቀንዲ ቅመም ክፈቱ፤ ኣድራሻኡ ኣብ ገጹ ኣሎ። ኣብዚ ጽሓፍዎ።",
+    "The Main's address": "ኣድራሻ እቲ ቀንዲ",
+    "Connect": "ኣራኽብ",
+    "Keep it plugged in and switched on all through service. If it goes off, the other devices wait until it's back.": "ኣብ ግዜ ስራሕ ብሙሉኡ ቻርጅ ኣብ ልዕሊን ተወሊዑን ይጽናሕ። እንተጠፊኡ እቶም ካልኦት ክሳብ ዝምለስ ይጽበዩ።",
+    "The first time it needs internet for a few minutes: you'll type the 6-digit code from kimem.app → Settings → Kimem Box.": "ናይ መጀመርታ ግዜ ንሒደት ደቓይቕ ኢንተርነት የድልዮ፤ ካብ kimem.app → ምትዕርራይ → ቅመም ቦክስ ዘሎ 6 ኣሃዝ ኮድ ትጽሕፉ።",
+    "After that it works with no internet. It sends the day to kimem.app whenever the internet is there.": "ድሕሪኡ ብዘይ ኢንተርነት ይሰርሕ። ኢንተርነት ምስ ዝህሉ ስራሕ መዓልቲ ናብ kimem.app ይሰድድ።",
+    "On Wi-Fi: {name}": "ዋይፋይ፦ {name}",
+    "Not on Wi-Fi. Join the restaurant's Wi-Fi or the Main's hotspot first.": "ኣብ ዋይፋይ የለን። መጀመርታ ዋይፋይ እቲ ቤት መግቢ ወይ ሆትስፖት እቲ ቀንዲ ተጸንበሩ።",
+    "Connecting…": "የራኽብ ኣሎ…",
+    "No Kimem at that address. Check the numbers on the Main's screen.": "ኣብቲ ኣድራሻ ቅመም የለን። ኣብ ገጽ እቲ ቀንዲ ዘለዉ ቁጽርታት ኣረጋግጹ።",
+    "This device can't be the Main: it needs a 64-bit Android with at least 3 GB of memory. It can join the Main.": "እዚ መሳርሒ ቀንዲ ክኸውን ኣይክእልን፤ እንተወሓደ 3 GB ዘለዎ 64-bit ኣንድሮይድ የድሊ። ምስ እቲ ቀንዲ ክራኸብ ይኽእል።",
+    "Back to {name}": "ናብ {name} ተመለስ",
+    "kimem.app": "kimem.app",
+    "this device's Kimem": "ቅመም ናይዚ መሳርሒ",
+  },
+};
+const LANGS = [["en", "English"], ["am", "አማርኛ"], ["om", "Oromoo"], ["ti", "ትግርኛ"]];
+
+const $ = (id) => document.getElementById(id);
+const native = window.KimemShell;
+const info = native ? JSON.parse(native.info()) : { canMain: true, mode: "", wifi: "", resume: null };
+
+function pickLang() {
+  try {
+    const saved = localStorage.getItem("lang");
+    if (saved && (saved === "en" || T[saved])) return saved;
+  } catch {}
+  const l = (navigator.language || "en").slice(0, 2);
+  return T[l] ? l : "en";
+}
+let lang = pickLang();
+const t = (s, v = {}) => ((lang !== "en" && T[lang][s]) || s).replace(/\{(\w+)\}/g, (_, k) => v[k] ?? "");
+
+function paint() {
+  document.documentElement.lang = lang;
+  for (const el of document.querySelectorAll("[data-t]")) el.textContent = t(el.dataset.t);
+  $("langs").replaceChildren(
+    ...LANGS.map(([code, name]) => {
+      const b = document.createElement("button");
+      b.textContent = name;
+      b.setAttribute("aria-pressed", String(code === lang));
+      b.onclick = () => {
+        lang = code;
+        try {
+          localStorage.setItem("lang", code);
+        } catch {}
+        paint();
+      };
+      return b;
+    }),
+  );
+  wifi();
+  resume();
+  canMain();
+  renderFound();
+}
+
+function show(id) {
+  for (const v of document.querySelectorAll(".view")) v.hidden = v.id !== id;
+  native?.look(id === "join");
+  if (id === "join") setTimeout(() => $("addr").blur(), 0);
+}
+
+function wifi() {
+  $("wifi").textContent = info.wifi ? t("On Wi-Fi: {name}", { name: info.wifi }) : t("Not on Wi-Fi. Join the restaurant's Wi-Fi or the Main's hotspot first.");
+}
+
+// Opened from Kimem (Back at its first page): a way straight back to where it was.
+function resume() {
+  const r = info.resume;
+  $("resume").hidden = !r;
+  if (r) $("resume-btn").textContent = t("Back to {name}", { name: r.name || t(r.mode === "main" ? "this device's Kimem" : "kimem.app") });
+}
+
+function canMain() {
+  $("main-no").hidden = info.canMain;
+  $("main-no").textContent = t("This device can't be the Main: it needs a 64-bit Android with at least 3 GB of memory. It can join the Main.");
+  $("main-go").disabled = !info.canMain;
+}
+
+let found = [];
+function renderFound() {
+  $("found").replaceChildren(
+    ...found.map((h) => {
+      const b = document.createElement("button");
+      b.className = "row";
+      const dot = document.createElement("span");
+      dot.className = "dot";
+      const txt = document.createElement("span");
+      txt.className = "txt";
+      const name = document.createElement("b");
+      name.textContent = h.name;
+      const where = document.createElement("small");
+      where.textContent = h.host;
+      txt.append(name, where);
+      const chev = document.createElement("span");
+      chev.className = "chev";
+      chev.textContent = "›";
+      b.append(dot, txt, chev);
+      b.onclick = () => join(h.host, h.port, h.id, h.name);
+      return b;
+    }),
+  );
+}
+
+function join(host, port, id, name) {
+  $("join-err").hidden = true;
+  const btn = document.querySelector("#by-address .btn");
+  btn.disabled = true;
+  btn.textContent = t("Connecting…");
+  native?.join(host, Number(port) || 3300, id || "", name || "");
+}
+
+window.__shell = (e) => {
+  if (e.t === "found") {
+    found = e.hubs || [];
+    renderFound();
+  } else if (e.t === "wifi") {
+    info.wifi = e.name || "";
+    wifi();
+  } else if (e.t === "join-failed") {
+    const btn = document.querySelector("#by-address .btn");
+    btn.disabled = false;
+    btn.textContent = t("Connect");
+    $("join-err").hidden = false;
+    $("join-err").textContent = t("No Kimem at that address. Check the numbers on the Main's screen.");
+  }
+};
+
+$("go-join").onclick = () => show("join");
+$("go-main").onclick = () => show("main");
+$("go-cloud").onclick = () => native?.useCloud();
+$("main-go").onclick = () => native?.makeMain();
+$("resume-btn").onclick = () => native?.resume();
+for (const b of document.querySelectorAll("[data-back]")) b.onclick = () => show("choose");
+$("by-address").onsubmit = (e) => {
+  e.preventDefault();
+  const raw = $("addr").value.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  if (!raw) return;
+  const [host, port] = raw.split(":");
+  join(host, port, "", "");
+};
+
+paint();
+show(location.hash === "#join" ? "join" : "choose");

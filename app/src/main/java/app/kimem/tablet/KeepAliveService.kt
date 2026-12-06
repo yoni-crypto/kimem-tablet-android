@@ -14,26 +14,23 @@ import android.os.IBinder
 import android.os.PowerManager
 
 /**
- * "Kimem is running": keeps the app (and the main tablet's Wi-Fi server) alive with the screen off,
- * and keeps the Wi-Fi awake so staff tablets can reach it.
+ * "Kimem is running" on the Main: keeps Kimem here alive with the screen off, and the Wi-Fi awake so
+ * the other devices can reach it.
  */
 class KeepAliveService : Service() {
     private var wake: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
-    private var hub = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val hub = intent?.getBooleanExtra("hub", false) ?: false
-        this.hub = hub
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel), NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(getString(R.string.running))
-            .setContentText(getString(if (hub) R.string.running_hub else R.string.running_peer))
+            .setContentText(getString(R.string.running_hub))
             .setContentIntent(open)
             .setOngoing(true)
             .build()
@@ -54,12 +51,6 @@ class KeepAliveService : Service() {
         return START_STICKY
     }
 
-    /** Swiped away from the recent apps: the screens are gone, so orders can't reach this device. */
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        Alarm.closed(this, hub)
-        super.onTaskRemoved(rootIntent)
-    }
-
     override fun onDestroy() {
         wake?.release()
         wifiLock?.release()
@@ -69,9 +60,8 @@ class KeepAliveService : Service() {
     companion object {
         const val CHANNEL = "running"
 
-        fun start(context: Context, hub: Boolean) {
-            val i = Intent(context, KeepAliveService::class.java).putExtra("hub", hub)
-            context.startForegroundService(i)
+        fun start(context: Context) {
+            context.startForegroundService(Intent(context, KeepAliveService::class.java))
         }
     }
 }

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kimem</title>
+<link rel="stylesheet" href="start.css">
+</head>
+<body>
+<header class="top">
+  <span class="logo"><img src="kimem-mark.webp" alt="" width="22" height="26"><b>Kimem</b></span>
+  <nav class="langs" id="langs"></nav>
+</header>
+
+<main>
+  <!-- How this device works: chosen once, changed from here later. -->
+  <section id="choose" class="view">
+    <h1 data-t="How will this device work?"></h1>
+    <p class="sub" data-t="Pick once. You can change it later from this screen."></p>
+    <div class="panel">
+      <button class="row" id="go-join">
+        <span class="ico"><svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><path d="M12 20h.01"/></svg></span>
+        <span class="txt"><b data-t="Join the Main"></b><small data-t="Use the Main's screens over the Wi-Fi. For waiters, the kitchen, the bar and the cashier."></small></span>
+        <span class="chev">›</span>
+      </button>
+      <button class="row" id="go-main">
+        <span class="ico"><svg viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"/></svg></span>
+        <span class="txt"><b data-t="Make this the Main"></b><small data-t="Kimem runs on this device and the others connect to it. Pick the one that stays on and plugged in all day."></small></span>
+        <span class="chev">›</span>
+      </button>
+      <button class="row" id="go-cloud">
+        <span class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span>
+        <span class="txt"><b data-t="Use kimem.app"></b><small data-t="Over the internet, with no Main. The same as opening Kimem in Chrome."></small></span>
+        <span class="chev">›</span>
+      </button>
+    </div>
+    <p class="back-to" id="resume" hidden><button class="link" id="resume-btn"></button></p>
+  </section>
+
+  <!-- Finding the Main on this Wi-Fi. -->
+  <section id="join" class="view" hidden>
+    <button class="link back" data-back data-t="Back"></button>
+    <h1 data-t="Find the Main"></h1>
+    <p class="sub" id="wifi"></p>
+    <div class="panel">
+      <div class="searching" id="searching"><span class="spin"></span><span data-t="Searching for the Main on this Wi-Fi…"></span></div>
+      <div id="found"></div>
+    </div>
+    <p class="hint" data-t="Nothing found? On the Main, open Kimem: its address is on the screen. Type it here."></p>
+    <form class="panel pad" id="by-address">
+      <label for="addr" data-t="The Main's address"></label>
+      <div class="inline">
+        <input id="addr" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="192.168.1.20">
+        <button class="btn" type="submit" data-t="Connect"></button>
+      </div>
+      <p class="err" id="join-err" hidden></p>
+    </form>
+  </section>
+
+  <!-- Running Kimem on this device. -->
+  <section id="main" class="view" hidden>
+    <button class="link back" data-back data-t="Back"></button>
+    <h1 data-t="Make this the Main"></h1>
+    <div class="panel pad">
+      <ul class="facts">
+        <li data-t="Keep it plugged in and switched on all through service. If it goes off, the other devices wait until it's back."></li>
+        <li data-t="The first time it needs internet for a few minutes: you'll type the 6-digit code from kimem.app → Settings → Kimem Box."></li>
+        <li data-t="After that it works with no internet. It sends the day to kimem.app whenever the internet is there."></li>
+      </ul>
+      <p class="err" id="main-no" hidden></p>
+      <button class="btn wide" id="main-go" data-t="Make this the Main"></button>
+    </div>
+  </section>
+</main>
+
+<script src="start.js"></script>
+</body>
+</html>

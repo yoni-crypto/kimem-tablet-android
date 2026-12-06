@@ -1,5 +1,5 @@
-# Builds the Kimem Tablet APK with the newest signed web app from kimem.app inside, and publishes it as
-# a GitHub Release (a public download link for installing on a tablet). kimem.app's own copy, which
+# Builds the Kimem app (the start page inside; every other page comes from the Main or kimem.app) and
+# publishes it as a GitHub Release (a public download link for installing on a device). kimem.app's own copy, which
 # tablets update from, is uploaded and signed by the owner (tablet/scripts/release.mjs publish-apk).
 #
 # Secrets: TABLET_KEYSTORE_B64 + TABLET_KEYSTORE_PASSWORD (the Android signing key). Without them the
@@ -26,10 +26,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: The web app from kimem.app
-        run: node scripts/fetch-bundle.mjs
-      # "Kimem on this tablet": node, its libraries, PGlite (scripts/make-runtime.sh, a release here).
-      - name: The runtime for Kimem on this tablet
+      # The Main: node, its libraries, PGlite (scripts/make-runtime.sh, a release here).
+      - name: The runtime for the Main
         run: node scripts/fetch-runtime.mjs
 
       - uses: actions/setup-java@v5
@@ -76,5 +74,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "v$KIMEM_VERSION" "kimem-tablet-$KIMEM_VERSION.apk" \
-            --title "Kimem Tablet $KIMEM_VERSION" \
-            --notes "Web app $KIMEM_WEB_VERSION inside. Install on the tablet, allow installs from this source once."
+            --title "Kimem $KIMEM_VERSION" \
+            --notes "Install on the phone or tablet, allow installs from this source once."

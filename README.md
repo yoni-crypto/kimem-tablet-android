@@ -1,12 +1,16 @@
-# Kimem Tablet for Android
+# Kimem for Android
 
-The Android app around [Kimem](https://kimem.app)'s restaurant app for tablets: a full-screen WebView
-running the Kimem web app, plus what a browser can't do: a small server on the restaurant Wi-Fi on the
-main tablet, finding it from the staff tablets, staying awake, and updating without the Play Store.
+[Kimem](https://kimem.app) on a restaurant's phones and tablets. Every screen is one of Kimem's own
+pages, from one of three places, chosen once on the app's start page:
 
-The web app itself is built elsewhere and published, signed, to kimem.app; every build here puts the
-newest one inside the APK, and installed tablets update it from kimem.app. Files are kept only if
-their Ed25519 signature checks out (`Release.kt`).
+- **Join the Main**: the Main's pages over the restaurant Wi-Fi (found on the Wi-Fi, or its address typed in).
+- **Make this the Main**: Kimem itself runs on this device (node + PGlite, `server/`), works with no
+  internet, and sends the day to kimem.app when it can. The others join it.
+- **Use kimem.app**: over the internet, no Main.
+
+When the Main stops answering, a bar says so and the app keeps looking for it. App updates come from
+kimem.app, downloaded only on Wi-Fi while charging, and kept only if their Ed25519 signature checks
+out (`Release.kt`).
 
 Download: [Releases](../../releases/latest). Android 8 or newer.
 

@@ -1,11 +1,13 @@
 package app.kimem.tablet
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Intent
-import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -13,13 +15,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
-import android.graphics.Color
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
-import android.widget.FrameLayout
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -28,107 +26,95 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
-import android.webkit.WebView
 import android.webkit.WebSettings
+import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
- * The whole screen is the web app (tablet/src/app), served from inside the APK or from a newer signed
- * bundle (Bundles). This class only wires Android's parts to it: the Wi-Fi server or client, finding
- * the main tablet, staying awake, updates.
+ * Kimem on a phone, tablet or the Main. The screen is always kimem.app's own pages, from one of:
+ *
+ * - **join**: the Main on the restaurant's Wi-Fi (http://<main>:3300), found by NSD or typed in;
+ * - **main**: this device runs Kimem itself (LocalServer) and the others join it;
+ * - **cloud**: kimem.app over the internet, no Main.
+ *
+ * Before one is chosen, and after Back at Kimem's first page, the app's own start page (assets/start)
+ * asks which. Nothing switches by itself: when the Main stops answering a bar says so and the app
+ * keeps looking for it (by its id, so a new address is found too) until it's back.
  */
 class MainActivity : Activity() {
-    lateinit var bundles: Bundles
-    lateinit var updater: Updater
-    lateinit var discovery: Discovery
-    lateinit var nearby: Nearby
-    lateinit var link: Link
-    var server: LanServer? = null
-    /** Phones' browsers get the app from here (http://<this tablet>:8738), no install. */
-    private var http: LanHttp? = null
     private lateinit var web: WebView
     private lateinit var root: FrameLayout
-    /**
-     * kimem.app itself, over the offline screens, while kimem.app runs the restaurant (the web app
-     * decides: showCloud / showLocal). No KimemNative bridge on it: kimem.app pages only.
-     */
-    private var cloud: WebView? = null
-    private var files: ValueCallback<Array<Uri>>? = null
+    private lateinit var bar: TextView
+    private lateinit var discovery: Discovery
+    lateinit var updater: Updater
     private val main = Handler(Looper.getMainLooper())
-    private var watchdog: Runnable? = null
-    /** On screen right now (a new order then rings without a pop-up). */
-    @Volatile var onScreen = false
-    /** "Kimem on this tablet" (LocalServer): the screen is this tablet's own Kimem, not the offline screens. */
-    private var here = false
+    private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
+    private val assets by lazy { WebViewAssetLoader.Builder().addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this)).build() }
+    private var files: ValueCallback<Array<Uri>>? = null
     private var starting: View? = null
+
+    /** The page on screen now (the start page's bridge only answers the start page). */
+    @Volatile private var current = ""
+    /** Where Kimem's pages come from, or null on the start page. */
+    @Volatile private var origin: String? = null
+    private var health: Runnable? = null
+    private var misses = 0
+    private var lost = false
+    private var updateReady = false
 
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        bundles = Bundles(this)
-        bundles.choose()
-        updater = Updater(this, bundles, ::emit)
-        discovery = Discovery(this, ::emit)
-        nearby = Nearby(this)
-        link = Link(nearby, ::emit)
+        discovery = Discovery(this, ::onDiscovery)
+        updater = Updater(this) { main.post { updateReady = true; showBar() } }
 
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         web = WebView(this).apply {
+            setBackgroundColor(BG)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.textZoom = 100
-            // Keep the screens running behind other apps: a new order must still ring.
+            // The Main is plain http on the Wi-Fi; kimem.app is https. Nothing else loads (see allowed()).
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            // Keep the screen running behind other apps: a new order must still ring.
             if (Build.VERSION.SDK_INT >= 26) setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
-            // Debug builds talk to a kimem.app on the laptop (http://localhost over adb reverse).
-            if (BuildConfig.DEBUG) settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             overScrollMode = View.OVER_SCROLL_NEVER
-            addJavascriptInterface(Bridge(this@MainActivity), "KimemNative")
-            webViewClient = object : WebViewClient() {
-                override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? =
-                    if (req.url.host == HOST) bundles.open(req.url.path ?: "/") else null
-
-                override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
-                    if (req.url.host == HOST) return false
-                    // Links out (kimem.app pages) open in the browser, not over the app.
-                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, req.url)) }
-                    return true
-                }
-
-                /**
-                 * The web engine crashed (most often out of memory while the main tablet's database
-                 * starts). Without this Android closes the whole app. Start the screen again; after
-                 * two crashes in five minutes the app opens with ?crashed=N so it can explain and
-                 * offer another way (use as a staff tablet).
-                 */
-                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                    Log.w(TAG, "web engine gone, crashed=${detail.didCrash()}")
-                    val prefs = getSharedPreferences("app", MODE_PRIVATE)
-                    val now = System.currentTimeMillis()
-                    val recent = if (now - prefs.getLong("goneAt", 0) < 5 * 60_000) prefs.getInt("gone", 0) + 1 else 1
-                    prefs.edit().putInt("gone", recent).putLong("goneAt", now).apply()
-                    main.post { if (!isDestroyed) recreate() }
-                    return true
-                }
-
-                override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                    // A fresh page has no connections: let the staff tablets reconnect to it.
-                    server?.closeAll()
-                    if (server != null) nearby.stopAll()
-                }
-            }
+            addJavascriptInterface(Shell(), "KimemShell")
+            webViewClient = Client()
+            webChromeClient = Chrome()
         }
-        // The page sits between the system bars, never under them (Android 15 draws apps edge to edge
-        // whatever the theme says). The bars take the app's background with dark icons, so the clock
-        // and battery stay readable.
+        CookieManager.getInstance().setAcceptCookie(true)
+
+        bar = TextView(this).apply {
+            visibility = View.GONE
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            elevation = dp(4).toFloat()
+            setOnClickListener { barTapped() }
+        }
         root = FrameLayout(this).apply {
             setBackgroundColor(BG)
             addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(bar, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(16) })
         }
+        // Between the system bars, never under them (Android 15 draws apps edge to edge).
         WindowCompat.setDecorFitsSystemWindows(window, false)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
@@ -138,284 +124,334 @@ class MainActivity : Activity() {
         setContentView(root)
         barColors()
         immersive()
-        val prefs = getSharedPreferences("app", MODE_PRIVATE)
         devOptions()
-        if (LocalServer.chosen(this) && LocalServer.available(this)) {
-            runHere()
-        } else {
-            val gone = if (System.currentTimeMillis() - prefs.getLong("goneAt", 0) < 5 * 60_000) prefs.getInt("gone", 0) else 0
-            web.loadUrl(if (gone > 0) "$start${if (start.contains('?')) "&" else "?"}crashed=$gone" else start)
-            armWatchdog()
-        }
+        openChosen()
         updater.start()
-
-        askPermissions()
     }
 
-    /**
-     * Debug builds only, testing a real tablet against a kimem.app on the laptop (adb reverse tcp:3101 tcp:3101):
-     * adb shell am start -n app.kimem.tablet.debug/app.kimem.tablet.MainActivity --es cloud http://localhost:3101
-     * Only localhost, and the web app reads it only while setting up (before pairing).
-     */
-    private val start: String
-        get() {
-            if (!BuildConfig.DEBUG) return START
-            val c = intent?.getStringExtra("cloud") ?: return START
-            if (!Regex("^http://(localhost|127\\.0\\.0\\.1):\\d{2,5}$").matches(c)) return START
-            return "$START?cloud=" + Uri.encode(c)
+    // ------------------------------------------------------------------------------------------------
+    // Where the pages come from
+
+    private val mode get() = prefs.getString("mode", "") ?: ""
+
+    private fun openChosen() {
+        LocalServer.chosen(this) // moves an older app's "runs here" to mode=main
+        when (mode) {
+            "join" -> openJoin()
+            "main" -> openMain()
+            "cloud" -> openCloud()
+            else -> openStart()
         }
-
-    /**
-     * Debug builds, testing against a kimem.app on the laptop (adb reverse tcp:3102 tcp:3102):
-     * adb shell am start -n app.kimem.tablet.debug/app.kimem.tablet.MainActivity --es cloud http://localhost:3102 --ez runHere true
-     */
-    private fun devOptions() {
-        if (!BuildConfig.DEBUG) return
-        val c = intent?.getStringExtra("cloud")
-        if (c != null && Regex("^http://(localhost|127\\.0\\.0\\.1):\\d{2,5}$").matches(c)) getSharedPreferences("app", MODE_PRIVATE).edit().putString("devCloud", c).apply()
-        if (intent?.getBooleanExtra("runHere", false) == true) LocalServer.choose(this)
-        // Test settings for Kimem on this tablet, e.g. --es env KIMEM_TAKEOVER_MS=10000 ("" clears them).
-        intent?.getStringExtra("env")?.let { getSharedPreferences("app", MODE_PRIVATE).edit().putString("devEnv", it).apply() }
     }
 
-    // Debug: "--ez die true" ends the app's process the way Android's low-memory killer does (tests).
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        if (BuildConfig.DEBUG && intent.getBooleanExtra("die", false)) android.os.Process.killProcess(android.os.Process.myPid())
+    private fun openStart(resume: Boolean = false) {
+        stopHealth()
+        origin = null
+        hideBar()
+        discovery.look(false)
+        // The start page asks Shell.info() for "Back to …" when Kimem was already running.
+        this.resume = resume
+        web.loadUrl(START)
+    }
+    private var resume = false
+
+    private fun openJoin() {
+        val host = prefs.getString("mainHost", null) ?: return openStart()
+        val port = prefs.getInt("mainPort", LocalServer.PORT)
+        origin = "http://$host:$port"
+        keepAwake(tablet())
+        web.loadUrl("$origin/")
+        startHealth()
     }
 
-    /** This tablet runs Kimem itself from now on (the web app's setup, or a debug start). */
-    fun runHere() {
-        if (!LocalServer.available(this)) return
-        LocalServer.choose(this)
-        here = true
-        watchdog?.let { main.removeCallbacks(it) }
-        // The offline screens aren't used on this tablet: their memory goes to Kimem.
-        web.stopLoading()
-        web.loadUrl("about:blank")
+    private fun openMain() {
+        if (!LocalServer.available(this)) return openStart()
+        origin = LocalServer.ORIGIN
+        keepAwake(true)
         LocalServer.start(this)
-        KeepAliveService.start(this, hub = true)
+        KeepAliveService.start(this)
         showStarting()
-        waitForKimem()
-    }
-
-    /** Kimem's logo and a spinner while it starts (seconds; the first start also unpacks it). */
-    private fun showStarting() {
-        if (starting != null) return
-        val box = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            gravity = android.view.Gravity.CENTER
-            setBackgroundColor(BG)
-            addView(android.widget.ImageView(context).apply { setImageDrawable(packageManager.getApplicationIcon(packageName)) }, android.widget.LinearLayout.LayoutParams(dp(72), dp(72)))
-            addView(android.widget.ProgressBar(context).apply { isIndeterminate = true }, android.widget.LinearLayout.LayoutParams(dp(28), dp(28)).apply { topMargin = dp(28) })
-        }
-        root.addView(box, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        starting = box
-    }
-
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-    private var waiting = false
-    private fun waitForKimem() {
-        if (waiting) return
-        waiting = true
         Thread {
             while (!isDestroyed && !LocalServer.answers()) Thread.sleep(500)
             main.post {
-                waiting = false
-                if (isDestroyed) return@post
-                showCloud(LocalServer.URL_HOME)
-                starting?.let { root.removeView(it) }
-                starting = null
+                if (isDestroyed || mode != "main") return@post
+                hideStarting()
+                web.loadUrl("${LocalServer.ORIGIN}/")
+                startHealth()
+                announce()
             }
         }.start()
     }
 
-    /** Native → web app: one JSON event (see NativeEvent in tablet/src/net/native.ts). */
-    fun emit(e: JSONObject) {
-        // No offline screens on a tablet that runs Kimem: a downloaded app update asks to install now.
-        if (here && e.optString("t") == "update" && e.optString("kind") == "apk") main.post { installApk() }
-        val js = "window.__kimemNative&&window.__kimemNative(${JSONObject.quote(e.toString())})"
-        main.post { if (!isDestroyed) web.evaluateJavascript(js, null) }
+    private fun openCloud() {
+        stopHealth()
+        origin = BuildConfig.CLOUD
+        keepAwake(tablet())
+        web.loadUrl("${BuildConfig.CLOUD}/app")
     }
 
-    /** A new bundle has 90 seconds to say it started (Bundles.ready); otherwise go back to the last good one. */
-    private fun armWatchdog() {
-        watchdog?.let { main.removeCallbacks(it) }
-        if (bundles.serving == 0 || bundles.serving != bundles.pending) return
-        val w = Runnable {
-            Log.w(TAG, "bundle ${bundles.serving} didn't start in time")
-            bundles.choose() // counts the failed try; after two it goes back
-            web.loadUrl(start)
-            armWatchdog()
-        }
-        watchdog = w
-        main.postDelayed(w, 90_000)
-    }
-
-    fun started() {
-        watchdog?.let { main.removeCallbacks(it) }
-        bundles.ready()
-        getSharedPreferences("app", MODE_PRIVATE).edit().putBoolean("started", true).apply()
-    }
-
-    fun listen(id: String, name: String) {
-        if (server == null) {
-            server = LanServer(LanServer.PORT, ::emit).also { it.start() }
-        }
-        if (http == null) http = runCatching { LanHttp(bundles).also { it.start() } }.onFailure { Log.w("KimemHttp", "can't serve the app: ${it.message}") }.getOrNull()
-        discovery.announce(id, name, LanServer.PORT)
-        // Direct too, for when the router is off: staff tablets switch to it by themselves.
-        nearby.advertise(id, object : Nearby.Listener {
-            override fun opened(endpoint: String) {
-                emit(JSONObject().put("t", "hub-open").put("conn", DIRECT + endpoint).put("via", "direct"))
+    /** Once Kimem here is paired, the other devices can find it on the Wi-Fi by its box id and name. */
+    private fun announce() {
+        Thread {
+            for (i in 0 until 600) {
+                if (isDestroyed || mode != "main") return@Thread
+                val s = get("${LocalServer.ORIGIN}/api/box/local/status", 3000)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                if (s != null && s.optBoolean("paired") && s.optString("boxId").isNotEmpty()) {
+                    val name = listOf(s.optString("org"), s.optString("branch")).filter { it.isNotBlank() }.joinToString(" · ")
+                    discovery.announce(s.getString("boxId"), name.ifBlank { "Kimem" }, LocalServer.PORT)
+                    return@Thread
+                }
+                Thread.sleep(5000)
             }
-            override fun message(endpoint: String, text: String) {
-                emit(JSONObject().put("t", "hub-msg").put("conn", DIRECT + endpoint).put("data", text))
+        }.start()
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // Is the Main there?
+
+    private fun startHealth() {
+        stopHealth()
+        misses = 0
+        val r = object : Runnable {
+            override fun run() {
+                val o = origin ?: return
+                Thread {
+                    val ok = get("$o/api/ready", 4000) != null
+                    main.post { if (origin == o) healthResult(ok) }
+                }.start()
+                main.postDelayed(this, if (lost) 3000 else 8000)
             }
-            override fun closed(endpoint: String) {
-                emit(JSONObject().put("t", "hub-close").put("conn", DIRECT + endpoint))
-            }
-        })
-        KeepAliveService.start(this, hub = true)
-    }
-
-    fun hubSend(conn: String, text: String) {
-        if (conn.startsWith(DIRECT)) nearby.send(conn.removePrefix(DIRECT), text) else server?.send(conn, text)
-    }
-
-    fun hubClose(conn: String) {
-        if (conn.startsWith(DIRECT)) nearby.disconnect(conn.removePrefix(DIRECT)) else server?.close(conn)
-    }
-
-    fun connect(hub: String, host: String, port: Int) {
-        link.connect(hub, host, port)
-        KeepAliveService.start(this, hub = false)
-    }
-
-    /** What Direct needs: Bluetooth and nearby Wi-Fi, or location on older Androids. */
-    fun directPermissions(): List<String> {
-        val want = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= 33) want += Manifest.permission.NEARBY_WIFI_DEVICES
-        if (Build.VERSION.SDK_INT >= 31) want += listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_ADVERTISE, Manifest.permission.BLUETOOTH_CONNECT)
-        if (Build.VERSION.SDK_INT <= 32) want += Manifest.permission.ACCESS_FINE_LOCATION
-        return want.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-    }
-
-    /** Notifications ("Kimem is running") and what Direct needs. */
-    private fun askPermissions() {
-        val missing = directPermissions().toMutableList()
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) missing += Manifest.permission.POST_NOTIFICATIONS
-        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
-    }
-
-    /**
-     * Ask for what Direct is missing. Android shows its "Allow" box only until it's refused twice; after
-     * that, Kimem's page in Settings is the only place to allow it.
-     */
-    fun askDirectPermissions() {
-        val missing = directPermissions()
-        if (missing.isEmpty()) return
-        if (missing.any { shouldShowRequestPermissionRationale(it) } || !asked) {
-            asked = true
-            requestPermissions(missing.toTypedArray(), 2)
-        } else {
-            runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
         }
+        health = r
+        main.postDelayed(r, 4000)
     }
-    private var asked = false
 
-    /** kimem.app over the offline screens (they keep running underneath: the main tablet's copy, alarms). */
-    @SuppressLint("SetJavaScriptEnabled")
-    fun showCloud(url: String) {
-        val u = runCatching { Uri.parse(url) }.getOrNull() ?: return
-        if (!CloudActivity.allowed(u)) return
-        val existing = cloud
-        if (existing != null) {
-            existing.visibility = View.VISIBLE
-            emitLayer(true)
+    private fun stopHealth() {
+        health?.let { main.removeCallbacks(it) }
+        health = null
+        lost = false
+    }
+
+    private fun healthResult(ok: Boolean) {
+        if (ok) {
+            misses = 0
+            if (lost) {
+                lost = false
+                discovery.look(false)
+                hideBar()
+                // The page may have failed while the Main was away: load it again where it was.
+                if (pageFailed) web.reload()
+                pageFailed = false
+            }
             return
         }
-        val v = WebView(this)
-        v.setBackgroundColor(BG)
-        v.settings.javaScriptEnabled = true
-        v.settings.domStorageEnabled = true
-        v.settings.mediaPlaybackRequiresUserGesture = false
-        v.settings.textZoom = 100
-        v.settings.allowFileAccess = false
-        v.settings.allowContentAccess = false
-        if (BuildConfig.DEBUG) v.settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-        v.overScrollMode = View.OVER_SCROLL_NEVER
-        v.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
-                if (CloudActivity.allowed(req.url)) return false
-                runCatching { startActivity(Intent(Intent.ACTION_VIEW, req.url)) }
-                return true
-            }
-
-            // kimem.app can't be reached (the internet went): the offline screens at once.
-            override fun onReceivedError(view: WebView, req: WebResourceRequest, error: WebResourceError) {
-                if (req.isForMainFrame) main.post { cloudGone(failed = true) }
-            }
-
-            override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, res: WebResourceResponse) {
-                if (req.isForMainFrame && res.statusCode >= 500) main.post { cloudGone(failed = true) }
-            }
-
-            // Its web engine crashed: drop it (Android would close the app otherwise).
-            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                main.post { cloudGone(failed = true) }
-                return true
-            }
+        misses++
+        if (misses >= 2 && !lost) {
+            lost = true
+            showBar()
+            // A Main that came back on another address: look for it by its id.
+            if (mode == "join") discovery.look(true)
         }
-        // Photo uploads (menu pictures, receipts): the tablet's file and camera picker.
-        v.webChromeClient = object : WebChromeClient() {
-            override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
-                files?.onReceiveValue(null)
-                files = cb
-                val ok = runCatching { startActivityForResult(params.createIntent(), PICK) }.isSuccess
-                if (!ok) files = null
-                return ok
-            }
-        }
-        CookieManager.getInstance().setAcceptCookie(true)
-        root.addView(v, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        cloud = v
-        v.loadUrl(url)
-        emitLayer(true)
     }
 
-    /** Back to the offline screens (the restaurant runs on the main tablet now). */
-    fun showLocal() {
-        if (!here) cloudGone(failed = false)
-    }
+    private var pageFailed = false
 
-    /** kimem.app's window goes (freeing its memory: 2 GB tablets) and the web app hears why. */
-    private fun cloudGone(failed: Boolean, held: Boolean = false) {
-        if (here) {
-            // This tablet's own Kimem stopped answering (it is starting again): wait for it.
-            val c = cloud
-            cloud = null
-            if (c != null) {
-                root.removeView(c)
-                c.destroy()
+    private fun onDiscovery(e: JSONObject) {
+        // To the start page (its list), and while lost: the same Main at a new address.
+        val js = "window.__shell&&window.__shell(${JSONObject.quote(e.toString())})"
+        main.post {
+            if (isDestroyed) return@post
+            if (current.startsWith(START_ORIGIN)) web.evaluateJavascript(js, null)
+            if (lost && mode == "join" && e.optString("t") == "found") {
+                val id = prefs.getString("mainId", "") ?: ""
+                val hubs = e.optJSONArray("hubs") ?: return@post
+                for (i in 0 until hubs.length()) {
+                    val h = hubs.getJSONObject(i)
+                    if (id.isNotEmpty() && h.optString("id") == id && h.optString("host") != prefs.getString("mainHost", "")) {
+                        prefs.edit().putString("mainHost", h.getString("host")).putInt("mainPort", h.optInt("port", LocalServer.PORT)).apply()
+                        openJoin()
+                        return@post
+                    }
+                }
             }
-            showStarting()
-            waitForKimem()
-            return
         }
-        val c = cloud
-        cloud = null
-        if (c != null) {
-            CookieManager.getInstance().flush()
-            root.removeView(c)
-            c.destroy()
-        }
-        emitLayer(false, failed, held)
     }
 
-    private fun emitLayer(on: Boolean, failed: Boolean = false, held: Boolean = false) {
-        emit(JSONObject().put("t", "layer").put("cloud", on).put("failed", failed).put("held", held))
+    // ------------------------------------------------------------------------------------------------
+    // The bar at the bottom: the Main is gone, or an update is ready. Never covers a whole page.
+
+    private fun showBar() {
+        val (text, fg, bg) = when {
+            lost && mode == "main" -> Triple(s("Kimem on this device is starting again…"), INK, WARN_SOFT)
+            lost -> Triple(s("The Main isn't answering. Searching for it… Tap to change."), BAD, BAD_SOFT)
+            updateReady -> Triple(s("A Kimem update is ready. Tap to install."), ACCENT, ACCENT_SOFT)
+            else -> return hideBar()
+        }
+        bar.text = text
+        bar.setTextColor(fg)
+        bar.background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(bg) }
+        bar.visibility = View.VISIBLE
+    }
+
+    private fun hideBar() {
+        if (updateReady && !lost) return showBar()
+        bar.visibility = View.GONE
+    }
+
+    private fun barTapped() {
+        when {
+            lost && mode == "join" -> openStart(resume = true)
+            updateReady && !lost -> installApk()
+        }
+    }
+
+    /** The bar's words, in the language the device is set to (the pages have their own). */
+    private fun s(en: String): String {
+        val lang = resources.configuration.locales[0].language
+        return BAR[lang]?.get(en) ?: en
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // The start page's bridge
+
+    inner class Shell {
+        private fun ok() = current.startsWith(START_ORIGIN)
+
+        @android.webkit.JavascriptInterface
+        fun info(): String {
+            if (!ok()) return "{}"
+            val o = JSONObject()
+                .put("canMain", canBeMain())
+                .put("mode", mode)
+                .put("wifi", wifiName())
+                .put("version", BuildConfig.VERSION_NAME)
+            if (resume && mode.isNotEmpty()) o.put("resume", JSONObject().put("mode", mode).put("name", if (mode == "join") prefs.getString("mainName", "") else ""))
+            return o.toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun look(on: Boolean) {
+            if (ok()) discovery.look(on)
+        }
+
+        /** Try the address; only a Kimem that answers is kept. */
+        @android.webkit.JavascriptInterface
+        fun join(host: String, port: Int, id: String, name: String) {
+            if (!ok() || !Regex("^[\\w.-]{1,253}$").matches(host) || port !in 1..65535) return fail()
+            Thread {
+                val st = get("http://$host:$port/api/box/local/status", 5000)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                if (st == null || !st.optBoolean("box")) return@Thread fail()
+                val label = name.ifBlank { listOf(st.optString("org"), st.optString("branch")).filter { it.isNotBlank() }.joinToString(" · ") }
+                prefs.edit().putString("mode", "join").putString("mainHost", host).putInt("mainPort", port)
+                    .putString("mainId", id.ifBlank { st.optString("boxId") }).putString("mainName", label).apply()
+                main.post {
+                    discovery.look(false)
+                    LocalServer.stop()
+                    openJoin()
+                }
+            }.start()
+        }
+
+        private fun fail() {
+            main.post { web.evaluateJavascript("window.__shell&&window.__shell({t:'join-failed'})", null) }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun makeMain() {
+            if (!ok() || !canBeMain()) return
+            prefs.edit().putString("mode", "main").apply()
+            LocalServer.choose(this@MainActivity)
+            main.post { openMain() }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun useCloud() {
+            if (!ok()) return
+            prefs.edit().putString("mode", "cloud").apply()
+            main.post {
+                LocalServer.stop()
+                openCloud()
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun resume() {
+            if (ok()) main.post { openChosen() }
+        }
+    }
+
+    /** 64-bit with the runtime inside, and memory for the database and the server (3 GB, a little less is reported). */
+    private fun canBeMain(): Boolean {
+        val m = ActivityManager.MemoryInfo().also { (getSystemService(ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it) }
+        return LocalServer.available(this) && m.totalMem >= 2_700L * 1024 * 1024
+    }
+
+    @Suppress("DEPRECATION")
+    private fun wifiName(): String {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return ""
+        if (!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) return ""
+        val ssid = (applicationContext.getSystemService(WIFI_SERVICE) as android.net.wifi.WifiManager).connectionInfo?.ssid?.trim('"') ?: ""
+        // Android hides the name without location permission: "Wi-Fi" is enough to say it's connected.
+        return if (ssid.isBlank() || ssid == "<unknown ssid>") "Wi-Fi" else ssid
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // The WebView
+
+    private inner class Client : WebViewClient() {
+        override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? =
+            // Only the start page's own files (assets/start) come from inside the app.
+            if (req.url.host == HOST) (if (req.url.path?.startsWith("/start/") == true) assets.shouldInterceptRequest(req.url) else WebResourceResponse("text/plain", "utf-8", 404, "Not found", null, null)) else null
+
+        override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
+            if (allowed(req.url)) return false
+            // Anything else (a receipt link, WhatsApp, a map) opens outside Kimem.
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, req.url)) }
+            return true
+        }
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            current = url ?: ""
+        }
+
+        override fun onReceivedError(view: WebView, req: WebResourceRequest, error: WebResourceError) {
+            if (!req.isForMainFrame || origin == null) return
+            pageFailed = true
+            // Check at once rather than at the next beat.
+            misses = 1
+            main.post { if (origin != null) { val o = origin; Thread { val ok = get("$o/api/ready", 3000) != null; main.post { if (origin == o) healthResult(ok) } }.start() } }
+        }
+
+        override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, res: WebResourceResponse) {
+            if (req.isForMainFrame && res.statusCode >= 502) pageFailed = true
+        }
+
+        /** The web engine crashed (most often out of memory): start the screen again instead of closing Kimem. */
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            Log.w(TAG, "web engine gone, crashed=${detail.didCrash()}")
+            main.post { if (!isDestroyed) recreate() }
+            return true
+        }
+    }
+
+    /** Kimem's own pages only: the start page, the chosen Main, this device's Kimem, kimem.app. */
+    private fun allowed(u: Uri): Boolean {
+        if (u.host == HOST) return true
+        val o = origin ?: return false
+        val here = "${u.scheme}://${u.host}${if (u.port > 0) ":${u.port}" else ""}"
+        return here == o || here == BuildConfig.CLOUD
+    }
+
+    /** Photo uploads (menu pictures, receipts): the device's file and camera picker. */
+    private inner class Chrome : WebChromeClient() {
+        override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+            files?.onReceiveValue(null)
+            files = cb
+            val ok = runCatching { startActivityForResult(params.createIntent(), PICK) }.isSuccess
+            if (!ok) files = null
+            return ok
+        }
     }
 
     @Deprecated("Activity result API needs AndroidX Activity; this is a plain Activity")
@@ -426,17 +462,42 @@ class MainActivity : Activity() {
         } else super.onActivityResult(requestCode, resultCode, data)
     }
 
-    fun keepAwake(on: Boolean) {
-        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    /** Back goes back in Kimem's pages; at the first page it opens the start page (with "Back to …"). */
+    @Deprecated("Back never leaves Kimem")
+    override fun onBackPressed() {
+        when {
+            web.canGoBack() -> web.goBack()
+            current.startsWith(START_ORIGIN) -> if (mode.isNotEmpty()) openChosen()
+            else -> openStart(resume = true)
+        }
     }
 
-    /** The web app chose a quiet moment: restart it on the new bundle. */
-    fun applyUpdate() {
-        if (bundles.pending == 0 || bundles.pending == bundles.serving) return
-        bundles.choose()
-        web.loadUrl(start)
-        armWatchdog()
+    // ------------------------------------------------------------------------------------------------
+    // Small things
+
+    /** Kimem's mark and a spinner while Kimem here starts (seconds; the first start also unpacks it). */
+    private fun showStarting() {
+        if (starting != null) return
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(BG)
+            addView(android.widget.ImageView(context).apply { setImageDrawable(packageManager.getApplicationIcon(packageName)) }, LinearLayout.LayoutParams(dp(72), dp(72)))
+            addView(ProgressBar(context).apply { isIndeterminate = true }, LinearLayout.LayoutParams(dp(28), dp(28)).apply { topMargin = dp(28) })
+        }
+        root.addView(box, 1, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        starting = box
+    }
+
+    private fun hideStarting() {
+        starting?.let { root.removeView(it) }
+        starting = null
+    }
+
+    private fun tablet() = resources.configuration.smallestScreenWidthDp >= 600
+
+    private fun keepAwake(on: Boolean) {
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     fun installApk() {
@@ -454,18 +515,28 @@ class MainActivity : Activity() {
         )
     }
 
-    /** Before Android 15 the bars have a colour of their own: the app's background. */
+    /**
+     * Debug builds only, testing against a kimem.app on the laptop (adb reverse tcp:3101 tcp:3101):
+     * adb shell am start -n app.kimem.tablet.debug/app.kimem.tablet.MainActivity --es cloud http://localhost:3101
+     * "--es env KIMEM_…=…" passes test settings to Kimem on this device; "--ez reset true" opens the start page.
+     */
+    private fun devOptions() {
+        if (!BuildConfig.DEBUG) return
+        val c = intent?.getStringExtra("cloud")
+        if (c != null && Regex("^http://(localhost|127\\.0\\.0\\.1):\\d{2,5}$").matches(c)) prefs.edit().putString("devCloud", c).apply()
+        intent?.getStringExtra("env")?.let { prefs.edit().putString("devEnv", it).apply() }
+        if (intent?.getBooleanExtra("reset", false) == true) prefs.edit().remove("mode").apply()
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
     @Suppress("DEPRECATION")
     private fun barColors() {
         window.statusBarColor = BG
         window.navigationBarColor = BG
     }
 
-    /**
-     * Status bar stays (time, battery, Wi-Fi) with dark icons; the navigation bar hides until a swipe
-     * from the edge, so staff stay in Kimem. (The old flags cleared the dark-icons flag: white clock on
-     * a white bar.)
-     */
+    /** Status bar stays (time, battery, Wi-Fi) with dark icons; the navigation bar hides until a swipe. */
     private fun immersive() {
         val c = WindowInsetsControllerCompat(window, window.decorView)
         c.isAppearanceLightStatusBars = true
@@ -474,42 +545,24 @@ class MainActivity : Activity() {
         c.hide(WindowInsetsCompat.Type.navigationBars())
     }
 
-    override fun onResume() {
-        super.onResume()
-        onScreen = true
-        Alarm.opened(this)
-    }
-
-    override fun onPause() {
-        onScreen = false
-        if (cloud != null) CookieManager.getInstance().flush()
-        super.onPause()
-    }
-
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) immersive()
     }
 
-    @Deprecated("Back is the web app's: it closes a dialog or goes back a screen; it never leaves Kimem.")
-    override fun onBackPressed() {
-        // On kimem.app: its pages go back first; at its first page Back shows the offline screens
-        // (the tablet's own settings live there), and they say how to get back to kimem.app.
-        val c = cloud
-        if (c != null) {
-            if (c.canGoBack()) c.goBack() else if (!here) cloudGone(failed = false, held = true)
-            return
-        }
-        emit(JSONObject().put("t", "back"))
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (mode != "main") keepAwake(tablet())
+    }
+
+    override fun onPause() {
+        CookieManager.getInstance().flush()
+        super.onPause()
     }
 
     override fun onDestroy() {
+        stopHealth()
         discovery.stop()
-        nearby.stopAll()
-        runCatching { server?.stop(500) }
-        runCatching { http?.stop() }
-        cloud?.destroy()
-        cloud = null
         web.destroy()
         super.onDestroy()
     }
@@ -517,10 +570,47 @@ class MainActivity : Activity() {
     companion object {
         const val TAG = "Kimem"
         const val HOST = "appassets.androidplatform.net"
-        /** The app's background (--color-bg in src/app/globals.css). */
-        val BG = Color.parseColor("#FAFAF8")
-        const val START = "https://$HOST/index.html"
-        const val DIRECT = "n:"
+        const val START_ORIGIN = "https://$HOST/start/"
+        const val START = "${START_ORIGIN}index.html"
         private const val PICK = 42
+
+        // kimem.app's colours (src/app/globals.css).
+        val BG = Color.parseColor("#FAFAF8")
+        val INK = Color.parseColor("#181816")
+        val ACCENT = Color.parseColor("#1F6F54")
+        val ACCENT_SOFT = Color.parseColor("#E5F1EC")
+        val BAD = Color.parseColor("#C03A1E")
+        val BAD_SOFT = Color.parseColor("#FBE7E1")
+        val WARN_SOFT = Color.parseColor("#FBF0DC")
+
+        private val BAR = mapOf(
+            "am" to mapOf(
+                "The Main isn't answering. Searching for it… Tap to change." to "ዋናው መልስ አይሰጥም። እየፈለግነው ነው… ለመቀየር ይንኩ።",
+                "Kimem on this device is starting again…" to "በዚህ መሣሪያ ያለው ቅመም እንደገና እየጀመረ ነው…",
+                "A Kimem update is ready. Tap to install." to "አዲስ የቅመም ማሻሻያ ዝግጁ ነው። ለመጫን ይንኩ።",
+            ),
+            "om" to mapOf(
+                "The Main isn't answering. Searching for it… Tap to change." to "Isni Ijoo deebii hin kennu. Barbaadaa jirra… Jijjiiruuf tuqi.",
+                "Kimem on this device is starting again…" to "Kimem meeshaa kana irra jiru irra deebi'ee jalqabaa jira…",
+                "A Kimem update is ready. Tap to install." to "Fooyya'iinsi Kimem qophaa'eera. Fe'uuf tuqi.",
+            ),
+            "ti" to mapOf(
+                "The Main isn't answering. Searching for it… Tap to change." to "እቲ ቀንዲ መልሲ ኣይህብን። ንደልዮ ኣለና… ንምቕያር ጠውቑ።",
+                "Kimem on this device is starting again…" to "ኣብዚ መሳርሒ ዘሎ ቅመም እንደገና ይጅምር ኣሎ…",
+                "A Kimem update is ready. Tap to install." to "ሓድሽ ምምሕያሽ ቅመም ድሉው እዩ። ንምጽዓን ጠውቑ።",
+            ),
+        )
+
+        /** A small GET; the body, or null when it didn't answer 200. */
+        fun get(url: String, timeout: Int): String? = runCatching {
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.connectTimeout = timeout
+            c.readTimeout = timeout
+            try {
+                if (c.responseCode == 200) c.inputStream.bufferedReader().readText() else null
+            } finally {
+                c.disconnect()
+            }
+        }.getOrNull()
     }
 }

@@ -8,7 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * "Kimem on this tablet": Kimem itself runs here, the same app as kimem.app (box mode, like a Kimem Box
+ * The Main: Kimem itself runs here, the same app as kimem.app (box mode, like a Kimem Box
  * on a PC), so every page works with no internet and other phones and tablets on the Wi-Fi use it.
  *
  * The APK carries node (libnode.so and its libraries, unpacked into the app's native folder, the only
@@ -19,7 +19,7 @@ import java.net.URL
  */
 object LocalServer {
     const val PORT = 3300
-    const val URL_HOME = "http://127.0.0.1:$PORT/"
+    const val ORIGIN = "http://127.0.0.1:$PORT"
     private const val TAG = "KimemLocal"
 
     @Volatile private var thread: Thread? = null
@@ -30,10 +30,15 @@ object LocalServer {
     fun available(ctx: Context): Boolean =
         Build.SUPPORTED_64_BIT_ABIS.contains("arm64-v8a") && File(ctx.applicationInfo.nativeLibraryDir, "libnode.so").exists()
 
-    fun chosen(ctx: Context): Boolean = ctx.getSharedPreferences("app", Context.MODE_PRIVATE).getBoolean("runsHere", false)
+    /** This device is the Main ("runsHere" is how apps before 1.30 said so). */
+    fun chosen(ctx: Context): Boolean {
+        val p = ctx.getSharedPreferences("app", Context.MODE_PRIVATE)
+        if (p.getBoolean("runsHere", false) && !p.contains("mode")) p.edit().putString("mode", "main").apply()
+        return p.getString("mode", "") == "main"
+    }
 
     fun choose(ctx: Context) {
-        ctx.getSharedPreferences("app", Context.MODE_PRIVATE).edit().putBoolean("runsHere", true).putBoolean("started", true).apply()
+        ctx.getSharedPreferences("app", Context.MODE_PRIVATE).edit().putString("mode", "main").apply()
     }
 
     @Synchronized
@@ -51,7 +56,7 @@ object LocalServer {
 
     /** Kimem answers on its port (the setup page counts: it is Kimem's first screen). */
     fun answers(): Boolean = runCatching {
-        val c = URL("${URL_HOME}__kimem/state").openConnection() as HttpURLConnection
+        val c = URL("$ORIGIN/__kimem/state").openConnection() as HttpURLConnection
         c.connectTimeout = 800
         c.readTimeout = 2000
         try { c.responseCode in 200..499 } finally { c.disconnect() }
