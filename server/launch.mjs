@@ -698,7 +698,8 @@ setInterval(async () => {
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null);
   removedSeen = s?.mode === "retired" ? removedSeen + 1 : 0;
-  if (removedSeen < 2) return;
+  // Stopped (or removed) before the first copy finished: nothing on it to keep, so right away.
+  if (removedSeen < (s?.ready ? 4 : 1)) return;
   say(`removed on kimem.app${s.pending ? ` (${s.pending} changes never sent)` : ""}: back to the code page`);
   stopping = true;
   await Promise.all(parts.map((p) => p.stop()));
@@ -711,7 +712,7 @@ setInterval(async () => {
   for (const f of ["pair-code", "secret", "migrated", "updated-from"]) fs.rmSync(path.join(DATA, f), { force: true });
   fs.rmSync(path.join(APPS, "current"), { force: true });
   process.exit(0);
-}, 60_000).unref();
+}, 15_000).unref();
 
 // Room on the tablet: only this version and (just after an update) the one before it stay; a version
 // that failed and half-done downloads go.

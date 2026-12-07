@@ -205,7 +205,16 @@ function join(host, port, id, name) {
   native?.join(host, Number(port) || 3300, id || "", name || "");
 }
 
-window.__shell = (e) => {
+window.__shell = (raw) => {
+  // The app sends each event as JSON text (evaluateJavascript with a quoted string).
+  let e = raw;
+  if (typeof raw === "string") {
+    try {
+      e = JSON.parse(raw);
+    } catch {
+      return;
+    }
+  }
   if (e.t === "found") {
     found = e.hubs || [];
     renderFound();

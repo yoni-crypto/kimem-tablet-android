@@ -273,7 +273,8 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
                 .distinct() + "255.255.255.255"
         }.getOrDefault(listOf("255.255.255.255"))
 
-        fun nameOf(st: JSONObject) = listOf(st.optString("org"), st.optString("branch")).filter { it.isNotBlank() }.joinToString(" · ")
+        /** "org · branch"; a Kimem still starting says null for both (optString would give "null"). */
+        fun nameOf(st: JSONObject) = listOf("org", "branch").map { if (st.isNull(it)) "" else st.optString(it) }.filter { it.isNotBlank() && it != "null" }.joinToString(" · ")
 
         /** The Main's id: its box id, or (Kimem before 7 Dec doesn't say it) a stand-in from its names. */
         fun idOf(st: JSONObject) = st.optString("boxId").ifEmpty { "n-" + Integer.toHexString(nameOf(st).hashCode()) }

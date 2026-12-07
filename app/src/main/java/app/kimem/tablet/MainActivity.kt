@@ -265,7 +265,8 @@ class MainActivity : Activity() {
             for (i in 0 until 600) {
                 if (isDestroyed || mode != "main") return@Thread
                 val s = get("${LocalServer.ORIGIN}/api/box/local/status", 3000)?.let { runCatching { JSONObject(it) }.getOrNull() }
-                if (s != null && s.optBoolean("paired")) {
+                // Paired, and its names known (a Main still starting says null; a minute at most).
+                if (s != null && s.optBoolean("paired") && (Discovery.nameOf(s).isNotBlank() || i >= 12)) {
                     // "Kimem is here" every 2 s on every network, the hotspot included (Discovery).
                     discovery.startCalling(Discovery.idOf(s), Discovery.nameOf(s).ifBlank { "Kimem" }, LocalServer.PORT)
                     // Announced again whenever this device's addresses change (it turned on its hotspot,
@@ -478,7 +479,7 @@ class MainActivity : Activity() {
             Thread {
                 val st = get("http://$host:$port/api/box/local/status", 5000)?.let { runCatching { JSONObject(it) }.getOrNull() }
                 if (st == null || !st.optBoolean("box")) return@Thread fail()
-                val label = name.ifBlank { listOf(st.optString("org"), st.optString("branch")).filter { it.isNotBlank() }.joinToString(" · ") }
+                val label = name.ifBlank { Discovery.nameOf(st) }
                 prefs.edit().putString("mode", "join").putString("mainHost", host).putInt("mainPort", port)
                     .putBoolean("mainActive", st.optString("mode", "active") == "active")
                     .putString("mainId", id.ifBlank { Discovery.idOf(st) }).putString("mainName", label).apply()
