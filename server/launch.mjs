@@ -28,6 +28,45 @@ fs.mkdirSync(DATA, { recursive: true });
 fs.mkdirSync(APPS, { recursive: true });
 
 const say = (...a) => console.log(new Date().toISOString(), ...a);
+
+// Node's own list of trusted certificates misses the chain kimem.app sends (Let's Encrypt's newer
+// roots), so every call to kimem.app failed with "unable to get local issuer certificate" and the
+// setup page said "No internet" on a working Wi-Fi (SM-T500, 7 Dec 2026). Trust what Android trusts
+// too: here, and in Kimem's server and worker through NODE_EXTRA_CA_CERTS.
+function androidCerts() {
+  const out = [];
+  for (const d of ["/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"]) {
+    let names = [];
+    try {
+      names = fs.readdirSync(d);
+    } catch {
+      continue;
+    }
+    for (const f of names) {
+      try {
+        const m = fs.readFileSync(path.join(d, f), "utf8").match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/);
+        if (m) out.push(m[0]);
+      } catch {}
+    }
+  }
+  return [...new Set(out)];
+}
+{
+  const extra = androidCerts();
+  if (extra.length) {
+    const tls = process.getBuiltinModule("node:tls");
+    try {
+      tls.setDefaultCACertificates([...tls.getCACertificates("bundled"), ...extra]);
+    } catch (e) {
+      say("certificates:", e.message);
+    }
+    const file = path.join(DATA, "android-ca.pem");
+    try {
+      fs.writeFileSync(file, extra.join("\n") + "\n");
+      process.env.NODE_EXTRA_CA_CERTS = file;
+    } catch {}
+  }
+}
 const read = (f) => {
   try {
     return fs.readFileSync(f, "utf8").trim();
@@ -214,9 +253,11 @@ async function install(code) {
     say(`installed Kimem ${version}`);
     return true;
   } catch (e) {
-    say("setup failed:", e.message);
+    say("setup failed:", e.message, e.cause?.code ?? "");
     state.step = "code";
-    state.error = e.code === 401 || e.code === 404 ? "code" : e.code === 429 ? "tries" : e.cause || /fetch failed|timeout/i.test(e.message) ? "net" : "other";
+    // "No internet" only when it really is the connection; a certificate problem isn't the Wi-Fi.
+    const cert = /CERT|SSL|TLS/i.test(String(e.cause?.code ?? ""));
+    state.error = e.code === 401 || e.code === 404 ? "code" : e.code === 429 ? "tries" : !cert && (e.cause || /fetch failed|timeout/i.test(e.message)) ? "net" : "other";
     state.detail = e.message;
     return false;
   }
