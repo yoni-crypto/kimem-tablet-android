@@ -35,8 +35,9 @@ jobs:
           export CC_aarch64_linux_android="$BIN/aarch64-linux-android26-clang"
           export CXX_aarch64_linux_android="$BIN/aarch64-linux-android26-clang++"
           export AR_aarch64_linux_android="$BIN/llvm-ar"
-          export CMAKE_TOOLCHAIN_FILE_aarch64_linux_android="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake"
-          export CMAKE_GENERATOR=Ninja ANDROID_ABI=arm64-v8a ANDROID_PLATFORM=26
+          # CMake (mimalloc) for 64-bit Android: the NDK's toolchain file takes the ABI only as a CMake setting.
+          printf 'set(ANDROID_ABI arm64-v8a)\nset(ANDROID_PLATFORM 26)\ninclude(%s/build/cmake/android.toolchain.cmake)\n' "$ANDROID_NDK_LATEST_HOME" > "$RUNNER_TEMP/android-arm64.cmake"
+          export CMAKE_TOOLCHAIN_FILE_aarch64_linux_android="$RUNNER_TEMP/android-arm64.cmake"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/aarch64-linux-android26-clang"
           export CFLAGS_aarch64_linux_android="-march=armv8-a" CXXFLAGS_aarch64_linux_android="-march=armv8-a"
           export RUSTFLAGS="-C target-cpu=generic -C target-feature=-lse"
