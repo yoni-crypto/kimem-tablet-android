@@ -434,7 +434,9 @@ class MainActivity : Activity() {
     /** 64-bit with the runtime inside, and memory for the database and the server (3 GB, a little less is reported). */
     private fun canBeMain(): Boolean {
         val m = ActivityManager.MemoryInfo().also { (getSystemService(ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it) }
-        return LocalServer.available(this) && m.totalMem >= 2_700L * 1024 * 1024
+        // A "3 GB" device reports about 2.6-2.8 GB (the Galaxy Tab A7 2.64 GB, and it runs the Main fine
+        // with ~250 MB); a "2 GB" one about 1.8 GB.
+        return LocalServer.available(this) && m.totalMem >= 2_400L * 1024 * 1024
     }
 
     @Suppress("DEPRECATION")
