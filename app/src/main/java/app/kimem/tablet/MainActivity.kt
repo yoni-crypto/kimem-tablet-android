@@ -567,10 +567,14 @@ class MainActivity : Activity() {
     }
 
     @Suppress("DEPRECATION")
+    private fun sendWifi() {
+        val e = JSONObject().put("t", "wifi").put("name", wifiName()).toString()
+        web.evaluateJavascript("window.__shell&&window.__shell(${JSONObject.quote(e)})", null)
+    }
+
     private fun wifiName(): String {
-        val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return ""
-        if (!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) return ""
+        // Any Wi-Fi, not only the default network: a hotspot without internet is a Wi-Fi too.
+        if (Net.wifi() == null) return ""
         val ssid = (applicationContext.getSystemService(WIFI_SERVICE) as android.net.wifi.WifiManager).connectionInfo?.ssid?.trim('"') ?: ""
         // Android hides the name without location permission: "Wi-Fi" is enough to say it's connected.
         return if (ssid.isBlank() || ssid == "<unknown ssid>") "Wi-Fi" else ssid
@@ -586,6 +590,16 @@ class MainActivity : Activity() {
 
         override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
             if (allowed(req.url)) return false
+            // Kimem at an address on this restaurant's network (the Main's Wi-Fi address, e.g. kimem.app
+            // handing staff over to the Main): stays in the app. On the Main itself it is this device, at
+            // 127.0.0.1, which works on any network (that Wi-Fi address is gone once the Main is on its
+            // hotspot). Before 1.39 it opened in Chrome: "can't connect".
+            val u = req.url
+            if (u.scheme == "http" && Net.isLocal(u.host) && (if (u.port > 0) u.port else 80) == LocalServer.PORT) {
+                if (mode != "main") return false
+                view.loadUrl(LocalServer.ORIGIN + (u.encodedPath ?: "/") + (u.encodedQuery?.let { "?$it" } ?: ""))
+                return true
+            }
             // Anything else (a receipt link, WhatsApp, a map) opens outside Kimem.
             runCatching { startActivity(Intent(Intent.ACTION_VIEW, req.url)) }
             return true
@@ -596,6 +610,8 @@ class MainActivity : Activity() {
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            // The start page's "On Wi-Fi" line, from what the device says now (not only at load).
+            if (url?.startsWith(START_ORIGIN) == true) sendWifi()
             val o = origin
             if (!pageFailed && o != null && url != null && url.startsWith(o)) lastGood = url
         }
