@@ -43,8 +43,6 @@ import androidx.webkit.WebViewAssetLoader
 import com.google.zxing.client.android.Intents
 import com.google.zxing.integration.android.IntentIntegrator
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * Kimem on a phone, tablet or the Main. The screen is always kimem.app's own pages, from one of:
@@ -81,6 +79,7 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Net.init(this)
         discovery = Discovery(this, ::onDiscovery)
         updater = Updater(this) { main.post { updateReady = true; showBar() } }
 
@@ -167,17 +166,59 @@ class MainActivity : Activity() {
     private var resume = false
 
     private fun openJoin() {
-        val host = prefs.getString("mainHost", null) ?: return openStart()
-        val port = prefs.getInt("mainPort", LocalServer.PORT)
-        origin = "http://$host:$port"
+        val m = mainOrigin() ?: return openStart()
+        // The Main only as the backup (kimem.app runs the restaurant): these pages come from kimem.app
+        // until the Main takes over. The health check moves between the two (joinTarget).
+        origin = if (prefs.getBoolean("mainActive", true)) m else BuildConfig.CLOUD
+        Net.pagesOnWifi(origin == m)
         keepAwake(tablet())
         open("$origin/app")
         startHealth()
     }
 
+    private fun mainOrigin(): String? = prefs.getString("mainHost", null)?.let { "http://$it:${prefs.getInt("mainPort", LocalServer.PORT)}" }
+
+    /**
+     * Joined: where the pages should come from now. The Main decides, so two places never take orders
+     * at once: running the restaurant ("active") → the Main; only the backup → kimem.app, over the
+     * phone's own internet (Wi-Fi or mobile data). Can't hear the Main: as it last said.
+     * Null: stay where we are.
+     */
+    private fun joinTarget(o: String, okHere: Boolean): String? {
+        val m = mainOrigin() ?: return null
+        val cloud = BuildConfig.CLOUD
+        val st = if (o == m && !okHere) null else get("$m/api/box/local/status", 3000)?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf { it.optBoolean("box") }
+        if (st != null) prefs.edit().putBoolean("mainActive", st.optString("mode") == "active").apply()
+        val active = prefs.getBoolean("mainActive", true)
+        return when {
+            active -> m
+            o == cloud && okHere -> cloud
+            get("$cloud/api/ready", 4000) != null -> cloud
+            // kimem.app is gone and the Main is still only the backup: it takes over within about two
+            // minutes; meanwhile the Main's pages say so.
+            else -> m
+        }
+    }
+
+    /** Same page, from the other place (both have the same pages; staff sign in once on each). */
+    private fun joinUse(to: String) {
+        val from = origin
+        val path = from?.takeIf { current.startsWith(it) }?.let { current.removePrefix(it) }?.takeIf { it.startsWith("/app") } ?: "/app"
+        origin = to
+        Net.pagesOnWifi(to != BuildConfig.CLOUD)
+        misses = 0
+        if (lost) {
+            lost = false
+            discovery.look(false)
+        }
+        hideBar()
+        open(to + path)
+    }
+
     private fun openMain() {
         if (!LocalServer.available(this)) return openStart()
         origin = LocalServer.ORIGIN
+        Net.pagesOnWifi(false)
         keepAwake(true)
         LocalServer.start(this)
         KeepAliveService.start(this)
@@ -196,6 +237,7 @@ class MainActivity : Activity() {
 
     private fun openCloud() {
         stopHealth()
+        Net.pagesOnWifi(false)
         origin = BuildConfig.CLOUD
         keepAwake(tablet())
         open("${BuildConfig.CLOUD}/app")
@@ -224,6 +266,8 @@ class MainActivity : Activity() {
                 if (isDestroyed || mode != "main") return@Thread
                 val s = get("${LocalServer.ORIGIN}/api/box/local/status", 3000)?.let { runCatching { JSONObject(it) }.getOrNull() }
                 if (s != null && s.optBoolean("paired")) {
+                    // "Kimem is here" every 2 s on every network, the hotspot included (Discovery).
+                    discovery.startCalling(Discovery.idOf(s), Discovery.nameOf(s).ifBlank { "Kimem" }, LocalServer.PORT)
                     // Announced again whenever this device's addresses change (it turned on its hotspot,
                     // moved to another Wi-Fi): an announcement lives on the network it was made on.
                     var seen = ""
@@ -252,10 +296,13 @@ class MainActivity : Activity() {
             override fun run() {
                 val o = origin ?: return
                 Thread {
+                    if (mode == "join") Net.pagesOnWifi(o != BuildConfig.CLOUD)
                     val ok = get("$o/api/ready", 4000) != null
+                    val to = if (mode == "join") joinTarget(o, ok) else null
                     val lan = mode != "main" || Discovery.localAddresses().isNotEmpty()
                     main.post {
                         if (origin != o) return@post
+                        if (to != null && to != o) return@post joinUse(to)
                         if (noLan == lan) {
                             noLan = !lan
                             if (noLan) showBar() else hideBar()
@@ -433,10 +480,12 @@ class MainActivity : Activity() {
                 if (st == null || !st.optBoolean("box")) return@Thread fail()
                 val label = name.ifBlank { listOf(st.optString("org"), st.optString("branch")).filter { it.isNotBlank() }.joinToString(" · ") }
                 prefs.edit().putString("mode", "join").putString("mainHost", host).putInt("mainPort", port)
+                    .putBoolean("mainActive", st.optString("mode", "active") == "active")
                     .putString("mainId", id.ifBlank { Discovery.idOf(st) }).putString("mainName", label).apply()
                 main.post {
                     discovery.look(false)
                     LocalServer.stop()
+                    discovery.stopCalling()
                     openJoin()
                 }
             }.start()
@@ -475,6 +524,7 @@ class MainActivity : Activity() {
             prefs.edit().putString("mode", "cloud").apply()
             main.post {
                 LocalServer.stop()
+                discovery.stopCalling()
                 openCloud()
             }
         }
@@ -763,7 +813,7 @@ class MainActivity : Activity() {
 
         /** A small GET; the body, or null when it didn't answer 200. */
         fun get(url: String, timeout: Int): String? = runCatching {
-            val c = URL(url).openConnection() as HttpURLConnection
+            val c = Net.open(url)
             c.connectTimeout = timeout
             c.readTimeout = timeout
             try {

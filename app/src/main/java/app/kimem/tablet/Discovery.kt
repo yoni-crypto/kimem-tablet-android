@@ -7,19 +7,25 @@ import android.net.wifi.WifiManager
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
-import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Finding the Main on the Wi-Fi without typing addresses, two ways at once:
+ * Finding the Main on the Wi-Fi without typing addresses, all at once:
+ * - like a LAN game: the Main calls out "Kimem is here" every 2 s (a UDP broadcast on port 3301 on
+ *   each of its networks, its own hotspot too) and joining devices listen. Found in about 2 s;
+ * - the hotspot's own address is asked first: on the Main's hotspot, the Main is the hotspot;
  * - it announces "_kimem._tcp" with its id and name (NSD, the same mDNS printers use);
  * - many routers and phone hotspots drop those announcements, so the device also asks every address
  *   on its own network (and the hotspot's) whether Kimem answers on port 3300 (a few seconds).
+ * Every request to the Main goes over Wi-Fi even when that Wi-Fi has no internet (Net).
  */
 class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
     private val nsd = context.getSystemService(Context.NSD_SERVICE) as NsdManager
@@ -32,6 +38,71 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
     private var resolving = false
     private val pool = Executors.newFixedThreadPool(48)
     @Volatile private var sweeping = false
+    @Volatile private var calling: Thread? = null
+    /** Addresses already checked from a broadcast, and when (asked again after a minute). */
+    private val heard = ConcurrentHashMap<String, Long>()
+
+    /** The Main: "Kimem is here" every 2 s on every network it has, until stopCalling(). */
+    fun startCalling(id: String, name: String, port: Int) {
+        stopCalling()
+        val msg = JSONObject().put("kimem", 1).put("id", id).put("name", name).put("port", port).toString().toByteArray()
+        calling = Thread {
+            while (!Thread.currentThread().isInterrupted) {
+                for (to in broadcasts()) runCatching {
+                    DatagramSocket().use { s ->
+                        s.broadcast = true
+                        s.send(DatagramPacket(msg, msg.size, InetAddress.getByName(to), BEACON))
+                    }
+                }
+                try { Thread.sleep(2000) } catch (_: InterruptedException) { break }
+            }
+        }.apply { isDaemon = true; start() }
+    }
+
+    fun stopCalling() {
+        calling?.interrupt()
+        calling = null
+    }
+
+    /** Joining: hears the Main's call; the address is checked (status) before it's listed. */
+    private fun listenLoop() {
+        Thread {
+            val sock = runCatching {
+                DatagramSocket(null).apply {
+                    reuseAddress = true
+                    broadcast = true
+                    soTimeout = 1000
+                    bind(InetSocketAddress(BEACON))
+                }
+            }.getOrElse { Log.w(TAG, "listen failed: $it"); return@Thread }
+            sock.use {
+                val buf = ByteArray(1024)
+                while (synchronized(this) { discovery != null }) {
+                    val p = DatagramPacket(buf, buf.size)
+                    try { it.receive(p) } catch (_: Exception) { continue }
+                    val j = runCatching { JSONObject(String(p.data, 0, p.length)) }.getOrNull() ?: continue
+                    if (j.optInt("kimem") != 1) continue
+                    val host = p.address?.hostAddress ?: continue
+                    val port = j.optInt("port", PORT_DEFAULT)
+                    val key = "$host:$port"
+                    if (System.currentTimeMillis() - (heard[key] ?: 0) < 60_000) continue
+                    heard[key] = System.currentTimeMillis()
+                    pool.submit { check(host, port) }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+    }
+
+    /** Kimem answers at this address: it goes on the list. */
+    private fun check(host: String, port: Int) {
+        val st = status(host, port) ?: return
+        val id = idOf(st)
+        found[id] = JSONObject().put("id", id).put("name", nameOf(st).ifBlank { "Kimem" }).put("host", host).put("port", port)
+        send()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun gateway(): String? = wifi.dhcpInfo?.gateway?.takeIf { it != 0 }?.let { g -> "${g and 0xff}.${g shr 8 and 0xff}.${g shr 16 and 0xff}.${g shr 24 and 0xff}" }
 
     fun announce(id: String, name: String, port: Int) {
         registration?.let { runCatching { nsd.unregisterService(it) } }
@@ -83,16 +154,19 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
             }
         }
         discovery = l
-        nsd.discoverServices(TYPE, NsdManager.PROTOCOL_DNS_SD, l)
+        heard.clear()
+        runCatching { nsd.discoverServices(TYPE, NsdManager.PROTOCOL_DNS_SD, l) }
+        listenLoop()
         sweepLoop()
     }
 
-    /** While looking: asks the whole network every 15 s. */
+    /** While looking: the hotspot's own address every 3 s, the whole network every 15 s. */
     private fun sweepLoop() {
         Thread {
+            var n = 0
             while (synchronized(this) { discovery != null }) {
-                sweep()
-                Thread.sleep(15_000)
+                if (n++ % 5 == 0) sweep() else gateway()?.let { check(it, PORT_DEFAULT) }
+                Thread.sleep(3000)
             }
         }.start()
     }
@@ -101,6 +175,8 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
         if (sweeping) return
         sweeping = true
         try {
+            // The hotspot itself first: on the Main's hotspot, it is the Main.
+            gateway()?.let { check(it, PORT_DEFAULT) }
             val prefixes = LinkedHashSet<String>()
             // The hotspot's own address (when this device joined a phone's hotspot, the Main may be that phone).
             @Suppress("DEPRECATION")
@@ -123,7 +199,7 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
     }
 
     private fun status(host: String, port: Int): JSONObject? = runCatching {
-        val c = URL("http://$host:$port/api/box/local/status").openConnection() as HttpURLConnection
+        val c = Net.open("http://$host:$port/api/box/local/status")
         c.connectTimeout = 700
         c.readTimeout = 2500
         try {
@@ -177,6 +253,7 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
 
     fun stop() {
         look(false)
+        stopCalling()
         registration?.let { runCatching { nsd.unregisterService(it) } }
         registration = null
     }
@@ -185,6 +262,16 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
         const val TAG = "KimemNsd"
         const val TYPE = "_kimem._tcp."
         private const val PORT_DEFAULT = 3300
+        /** The Main's "Kimem is here" call (UDP). */
+        const val BEACON = 3301
+
+        /** Where to call out: each network's broadcast address (Wi-Fi, Ethernet, the device's own hotspot). */
+        fun broadcasts(): List<String> = runCatching {
+            NetworkInterface.getNetworkInterfaces().toList()
+                .filter { it.isUp && !it.isLoopback && !Regex("^(rmnet|ccmni|dummy|tun|p2p)").containsMatchIn(it.name) }
+                .flatMap { i -> i.interfaceAddresses.filter { it.address is Inet4Address && it.address.isSiteLocalAddress }.mapNotNull { it.broadcast?.hostAddress } }
+                .distinct() + "255.255.255.255"
+        }.getOrDefault(listOf("255.255.255.255"))
 
         fun nameOf(st: JSONObject) = listOf(st.optString("org"), st.optString("branch")).filter { it.isNotBlank() }.joinToString(" · ")
 
