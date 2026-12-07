@@ -1,0 +1,54 @@
+# argon2 (password checks) for the Main, built from @node-rs/argon2's own source for every 64-bit
+# Android CPU. The npm build uses ARMv8.1 atomic instructions (ldaddal), so on ARMv8.0 chips (Snapdragon
+# 662 in the Galaxy Tab A7 SM-T500, Cortex-A53/A73) Kimem's server died on start with SIGILL.
+# The result is a release of this repo; scripts/make-runtime.sh puts it in the runtime.
+name: argon2
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/argon2.yml]
+
+permissions:
+  contents: write
+
+env:
+  VERSION: 2.2.2
+  TAG: argon2-2.2.2-armv8a
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: napi-rs/node-rs
+          ref: "@node-rs/argon2@2.2.2"
+          path: src
+      - name: Build for ARMv8.0
+        working-directory: src
+        run: |
+          rustup target add aarch64-linux-android
+          BIN="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$BIN/aarch64-linux-android26-clang"
+          export AR_aarch64_linux_android="$BIN/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/aarch64-linux-android26-clang"
+          export CFLAGS_aarch64_linux_android="-march=armv8-a"
+          export RUSTFLAGS="-C target-cpu=generic -C target-feature=-lse"
+          cargo build --release -p node-rs_argon2 --target aarch64-linux-android
+          cp target/aarch64-linux-android/release/libnode_rs_argon2.so ../libkargon2.so
+          "$BIN/llvm-strip" ../libkargon2.so
+      - name: No ARMv8.1 atomics outside the runtime-checked helpers
+        run: |
+          BIN="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$BIN/llvm-objdump" -d libkargon2.so > dis.txt
+          echo "LSE instructions: $(grep -cE '\s(ldadd|cas|swp|ldclr|ldset|ldeor)[a-z]*\s' dis.txt || true)"
+          "$BIN/llvm-readelf" -d libkargon2.so | grep NEEDED
+          sha256sum libkargon2.so
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete "$TAG" -R "$GITHUB_REPOSITORY" -y --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "argon2 $VERSION for ARMv8.0" \
+            --notes "@node-rs/argon2 $VERSION built from source for aarch64-linux-android without ARMv8.1 atomics." \
+            --latest=false libkargon2.so
