@@ -57,7 +57,8 @@ object Net {
      * Main announces both), and "http://fe80::1:3300" is not a URL.
      */
     fun base(host: String, port: Int): String {
-        val h = host.removeSurrounding("[", "]")
+        // %25 is how a zone id is written in a URL; accept either spelling and write it once.
+        val h = host.removeSurrounding("[", "]").replace("%25", "%")
         return if (h.contains(':')) "http://[${h.replace("%", "%25")}]:$port" else "http://$h:$port"
     }
 

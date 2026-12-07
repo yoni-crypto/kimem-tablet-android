@@ -480,7 +480,7 @@ class MainActivity : Activity() {
          */
         @android.webkit.JavascriptInterface
         fun join(host0: String, port: Int, id: String, name: String) {
-            val host = host0.removeSurrounding("[", "]")
+            val host = host0.removeSurrounding("[", "]").replace("%25", "%")
             if (!ok() || !Net.validHost(host) || port !in 1..65535) return fail("address")
             Thread {
                 var st: JSONObject? = null
