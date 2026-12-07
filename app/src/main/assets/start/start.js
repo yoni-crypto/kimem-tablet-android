@@ -30,6 +30,7 @@ const T = {
     "Not on Wi-Fi. Join the restaurant's Wi-Fi or the Main's hotspot first.": "ዋይፋይ ላይ አይደለም። መጀመሪያ የምግብ ቤቱን ዋይፋይ ወይም የዋናውን ሆትስፖት ይቀላቀሉ።",
     "Connecting…": "በማገናኘት ላይ…",
     "No Kimem at that address. Check the numbers on the Main's screen.": "በዚያ አድራሻ ቅመም የለም። በዋናው ገጽ ላይ ያሉትን ቁጥሮች ያረጋግጡ።",
+    "The Main isn't answering. Check it's switched on and on the same Wi-Fi, then try again.": "ዋናው ምላሽ አይሰጥም። በርቶ መሆኑን እና በዚሁ ዋይፋይ ላይ መሆኑን ያረጋግጡ፣ ከዚያ እንደገና ይሞክሩ።",
     "This device can't be the Main: it needs a 64-bit Android with at least 3 GB of memory. It can join the Main.": "ይህ መሣሪያ ዋና መሆን አይችልም፤ ቢያንስ 3 GB ሚሞሪ ያለው 64-bit አንድሮይድ ያስፈልጋል። ከዋናው ጋር መገናኘት ይችላል።",
     "Back to {name}": "ወደ {name} ተመለስ",
     "kimem.app": "kimem.app",
@@ -61,6 +62,7 @@ const T = {
     "Not on Wi-Fi. Join the restaurant's Wi-Fi or the Main's hotspot first.": "Wi-Fi irra hin jiru. Dura Wi-Fi mana nyaataa ykn hotspot Isa Ijoo seenaa.",
     "Connecting…": "Walqunnamsiisaa jira…",
     "No Kimem at that address. Check the numbers on the Main's screen.": "Teessoo sana irratti Kimem hin jiru. Lakkoofsota fuula Isa Ijoo irra jiran mirkaneessaa.",
+    "The Main isn't answering. Check it's switched on and on the same Wi-Fi, then try again.": "Isa Ijoo deebii hin kennu. Banamee jiraachuu fi Wi-Fi kana irra jiraachuu mirkaneessaa, sana booda ammas yaalaa.",
     "This device can't be the Main: it needs a 64-bit Android with at least 3 GB of memory. It can join the Main.": "Meeshaan kun Isa Ijoo ta'uu hin danda'u: Android 64-bit yoo xiqqaate 3 GB qabu barbaachisa. Isa Ijoo wajjin walqunnamuu ni danda'a.",
     "Back to {name}": "Gara {name} deebi'i",
     "kimem.app": "kimem.app",
@@ -92,6 +94,7 @@ const T = {
     "Not on Wi-Fi. Join the restaurant's Wi-Fi or the Main's hotspot first.": "ኣብ ዋይፋይ የለን። መጀመርታ ዋይፋይ እቲ ቤት መግቢ ወይ ሆትስፖት እቲ ቀንዲ ተጸንበሩ።",
     "Connecting…": "የራኽብ ኣሎ…",
     "No Kimem at that address. Check the numbers on the Main's screen.": "ኣብቲ ኣድራሻ ቅመም የለን። ኣብ ገጽ እቲ ቀንዲ ዘለዉ ቁጽርታት ኣረጋግጹ።",
+    "The Main isn't answering. Check it's switched on and on the same Wi-Fi, then try again.": "እቲ ቀንዲ መልሲ ኣይህብን። ተወሊዑ ምዃኑን ኣብዚ ዋይፋይ ምዃኑን ኣረጋግጹ፣ ደሓር እንደገና ፈትኑ።",
     "This device can't be the Main: it needs a 64-bit Android with at least 3 GB of memory. It can join the Main.": "እዚ መሳርሒ ቀንዲ ክኸውን ኣይክእልን፤ እንተወሓደ 3 GB ዘለዎ 64-bit ኣንድሮይድ የድሊ። ምስ እቲ ቀንዲ ክራኸብ ይኽእል።",
     "Back to {name}": "ናብ {name} ተመለስ",
     "kimem.app": "kimem.app",
@@ -222,8 +225,8 @@ window.__shell = (raw) => {
     info.wifi = e.name || "";
     wifi();
   } else if (e.t === "scanned") {
-    // The Main's QR code is its address, e.g. http://192.168.1.7:3300
-    const m = /^https?:\/\/([\w.-]+)(?::(\d+))?(\/|$)/i.exec(String(e.text || "").trim());
+    // The Main's QR code is its address, e.g. http://192.168.1.7:3300 (IPv6 in brackets).
+    const m = /^https?:\/\/(\[[^\]]+\]|[\w.-]+)(?::(\d+))?(\/|$)/i.exec(String(e.text || "").trim());
     if (!m) {
       $("join-err").hidden = false;
       $("join-err").textContent = t("That QR code isn't a Kimem Main. Scan the one on the Main's screen.");
@@ -236,7 +239,10 @@ window.__shell = (raw) => {
     btn.disabled = false;
     btn.textContent = t("Connect");
     $("join-err").hidden = false;
-    $("join-err").textContent = t("No Kimem at that address. Check the numbers on the Main's screen.");
+    $("join-err").textContent =
+      e.why === "unreachable"
+        ? t("The Main isn't answering. Check it's switched on and on the same Wi-Fi, then try again.")
+        : t("No Kimem at that address. Check the numbers on the Main's screen.");
   }
 };
 
@@ -254,7 +260,9 @@ $("by-address").onsubmit = (e) => {
   e.preventDefault();
   const raw = $("addr").value.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
   if (!raw) return;
-  const [host, port] = raw.split(":");
+  // [fe80::1%25wlan0]:3300 for IPv6; 192.168.1.2:3300 otherwise.
+  const m = /^\[([^\]]+)\](?::(\d+))?$/.exec(raw) || /^([^:]+)(?::(\d+))?$/.exec(raw);
+  const [host, port] = m ? [m[1], m[2] || ""] : [raw, ""];
   join(host, port, "", "");
 };
 

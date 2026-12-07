@@ -177,7 +177,7 @@ class MainActivity : Activity() {
         startHealth()
     }
 
-    private fun mainOrigin(): String? = prefs.getString("mainHost", null)?.let { "http://$it:${prefs.getInt("mainPort", LocalServer.PORT)}" }
+    private fun mainOrigin(): String? = prefs.getString("mainHost", null)?.let { Net.base(it, prefs.getInt("mainPort", LocalServer.PORT)) }
 
     /**
      * Joined: where the pages should come from now. The Main decides, so two places never take orders
@@ -473,13 +473,23 @@ class MainActivity : Activity() {
             if (ok()) discovery.look(on)
         }
 
-        /** Try the address; only a Kimem that answers is kept. */
+        /**
+         * Try the address; only a Kimem that answers is kept. Three tries: a Main on a busy Wi-Fi (or
+         * one that just woke its radio) drops the first packet often enough that one probe gave "No
+         * Kimem at that address" for a Main that was right there.
+         */
         @android.webkit.JavascriptInterface
-        fun join(host: String, port: Int, id: String, name: String) {
-            if (!ok() || !Regex("^[\\w.-]{1,253}$").matches(host) || port !in 1..65535) return fail()
+        fun join(host0: String, port: Int, id: String, name: String) {
+            val host = host0.removeSurrounding("[", "]")
+            if (!ok() || !Net.validHost(host) || port !in 1..65535) return fail("address")
             Thread {
-                val st = get("http://$host:$port/api/box/local/status", 5000)?.let { runCatching { JSONObject(it) }.getOrNull() }
-                if (st == null || !st.optBoolean("box")) return@Thread fail()
+                var st: JSONObject? = null
+                for (attempt in 0 until 3) {
+                    st = get("${Net.base(host, port)}/api/box/local/status", 5000)?.let { runCatching { JSONObject(it) }.getOrNull() }
+                    if (st?.optBoolean("box") == true) break
+                    if (attempt < 2) runCatching { Thread.sleep(700) }
+                }
+                if (st?.optBoolean("box") != true) return@Thread fail("unreachable")
                 val label = name.ifBlank { Discovery.nameOf(st) }
                 prefs.edit().putString("mode", "join").putString("mainHost", host).putInt("mainPort", port)
                     .putBoolean("mainActive", st.optString("mode", "active") == "active")
@@ -508,8 +518,10 @@ class MainActivity : Activity() {
             }
         }
 
-        private fun fail() {
-            main.post { web.evaluateJavascript("window.__shell&&window.__shell({t:'join-failed'})", null) }
+        /** "address" (not something the app can dial) or "unreachable" (a good address, no answer). */
+        private fun fail(reason: String = "") {
+            val why = JSONObject.quote(reason)
+            main.post { web.evaluateJavascript("window.__shell&&window.__shell({t:'join-failed',why:$why})", null) }
         }
 
         @android.webkit.JavascriptInterface

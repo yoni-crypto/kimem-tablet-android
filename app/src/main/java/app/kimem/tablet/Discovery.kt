@@ -97,7 +97,8 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
     private fun check(host: String, port: Int) {
         val st = status(host, port) ?: return
         val id = idOf(st)
-        found[id] = JSONObject().put("id", id).put("name", nameOf(st).ifBlank { "Kimem" }).put("host", host).put("port", port)
+        val dial = Net.withZone(host)
+        found[id] = JSONObject().put("id", id).put("name", nameOf(st).ifBlank { "Kimem" }).put("host", dial).put("port", port)
         send()
     }
 
@@ -199,7 +200,7 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
     }
 
     private fun status(host: String, port: Int): JSONObject? = runCatching {
-        val c = Net.open("http://$host:$port/api/box/local/status")
+        val c = Net.open("${Net.base(Net.withZone(host), port)}/api/box/local/status")
         c.connectTimeout = 700
         c.readTimeout = 2500
         try {
@@ -229,14 +230,11 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
                 val id = info.attributes["id"]?.toString(Charsets.UTF_8)
                 @Suppress("DEPRECATION")
                 val host = info.host?.hostAddress
-                if (id != null && host != null) {
-                    found[id] = JSONObject()
-                        .put("id", id)
-                        .put("name", info.attributes["name"]?.toString(Charsets.UTF_8) ?: info.serviceName)
-                        .put("host", host)
-                        .put("port", info.port)
-                    send()
-                }
+                // A name on the Wi-Fi is not a Main that answers: verify it like a broadcast, or the list
+                // offers a dead address and tapping it says "No Kimem at that address". (The announce can
+                // be stale for a moment while the Main's Wi-Fi wakes up.) Android also lists the same
+                // Main over IPv4 and IPv6; whichever answers is the one kept.
+                if (id != null && host != null) pool.submit { check(host, info.port) }
                 done()
             }
         })

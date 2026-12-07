@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import java.net.HttpURLConnection
+import java.net.NetworkInterface
 import java.net.URL
 
 /**
@@ -32,10 +33,56 @@ object Net {
     /** A network that really reaches the internet (Android checked it), for kimem.app. */
     fun internet(): Network? = all().firstOrNull { it.second.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) }?.first
 
-    /** 10.x, 172.16-31.x, 192.168.x, 169.254.x: an address on the local network, never the internet. */
+    /** 10.x, 172.16-31.x, 192.168.x, 169.254.x, a link-local or private IPv6: on this network, never the internet. */
     fun isLocal(host: String?): Boolean {
-        val p = host?.split('.')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 4 } ?: return false
+        val h = host?.removeSurrounding("[", "]") ?: return false
+        if (h.contains(':')) {
+            val l = h.lowercase()
+            return l == "::1" || l.startsWith("fe8") || l.startsWith("fe9") || l.startsWith("fea") || l.startsWith("feb") || l.startsWith("fc") || l.startsWith("fd")
+        }
+        val p = h.split('.').mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 4 } ?: return false
         return p[0] == 10 || (p[0] == 172 && p[1] in 16..31) || (p[0] == 192 && p[1] == 168) || (p[0] == 169 && p[1] == 254)
+    }
+
+    /** A host this app can dial: an IPv4 address, a name, or an IPv6 address (with its %zone, if any). */
+    fun validHost(host: String): Boolean {
+        val h = host.removeSurrounding("[", "]")
+        if (h.isEmpty() || h.length > 253) return false
+        return if (h.contains(':')) Regex("^[0-9a-fA-F:.%]+$").matches(h) else Regex("^[\\w.-]{1,253}$").matches(h)
+    }
+
+    /**
+     * http://host:port — an IPv6 address in brackets, its zone as %25 (fe80::1%wlan0 →
+     * [fe80::1%25wlan0]). Android's own discovery hands back IPv6 link-local addresses (kimem.app's
+     * Main announces both), and "http://fe80::1:3300" is not a URL.
+     */
+    fun base(host: String, port: Int): String {
+        val h = host.removeSurrounding("[", "]")
+        return if (h.contains(':')) "http://[${h.replace("%", "%25")}]:$port" else "http://$h:$port"
+    }
+
+    /**
+     * A link-local IPv6 address needs the interface it is reached over (fe80::1%wlan0). Android's
+     * discovery hands it over without one, and without it the address can't be dialed. The same Main
+     * announces over IPv4 as well, so an address with no interface found is left alone and that copy
+     * is used instead.
+     */
+    @Suppress("DEPRECATION")
+    fun withZone(host: String): String {
+        val h = host.removeSurrounding("[", "]")
+        if (!h.contains(':') || h.contains('%') || !Regex("^fe[89ab]", RegexOption.IGNORE_CASE).containsMatchIn(h)) return h
+        val zone = runCatching {
+            val c = cm
+            c?.allNetworks?.firstOrNull { n ->
+                val cap = c.getNetworkCapabilities(n)
+                cap != null && (cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || cap.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+            }?.let { c.getLinkProperties(it)?.interfaceName }
+        }.getOrNull() ?: runCatching {
+            NetworkInterface.getNetworkInterfaces().toList()
+                .firstOrNull { it.isUp && !it.isLoopback && (it.name.startsWith("wlan") || it.name.startsWith("eth")) }
+                ?.name
+        }.getOrNull()
+        return if (zone != null) "$h%$zone" else h
     }
 
     fun open(url: String): HttpURLConnection {
