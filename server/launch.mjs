@@ -688,6 +688,31 @@ if (from && from !== version && fs.existsSync(path.join(APPS, from, "package.jso
   }
 } else fs.rmSync(path.join(DATA, "updated-from"), { force: true });
 
+// Removed on kimem.app (Settings → Kimem Box → Remove): a tablet has no terminal for
+// "kimem-box reset", so it does that itself and shows the 6-digit code page again. The old database
+// is kept aside (pg-removed) in case something on it never reached kimem.app; the one before goes.
+let removedSeen = 0;
+setInterval(async () => {
+  if (stopping) return;
+  const s = await fetch(`http://127.0.0.1:${PORT}/api/box/local/status`, { signal: AbortSignal.timeout(5000) })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
+  removedSeen = s?.mode === "retired" ? removedSeen + 1 : 0;
+  if (removedSeen < 2) return;
+  say(`removed on kimem.app${s.pending ? ` (${s.pending} changes never sent)` : ""}: back to the code page`);
+  stopping = true;
+  await Promise.all(parts.map((p) => p.stop()));
+  for (const p of kids) p.kill("SIGTERM");
+  await new Promise((r) => setTimeout(r, 2000));
+  fs.rmSync(path.join(DATA, "pg-removed"), { recursive: true, force: true });
+  try {
+    fs.renameSync(path.join(DATA, "pg"), path.join(DATA, "pg-removed"));
+  } catch {}
+  for (const f of ["pair-code", "secret", "migrated", "updated-from"]) fs.rmSync(path.join(DATA, f), { force: true });
+  fs.rmSync(path.join(APPS, "current"), { force: true });
+  process.exit(0);
+}, 60_000).unref();
+
 // Room on the tablet: only this version and (just after an update) the one before it stay; a version
 // that failed and half-done downloads go.
 if (!stopping) {
