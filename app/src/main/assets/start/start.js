@@ -5,6 +5,7 @@
 
 const T = {
   am: {
+    "This device is the Main. If you pick something else, Kimem stops running here and the other devices lose it until you make it the Main again.": "ይህ መሣሪያ ዋናው ነው። ሌላ ከመረጡ ቅመም እዚህ መሥራቱን ያቆማል፤ እንደገና ዋና እስኪያደርጉት ድረስ ሌሎቹ መሣሪያዎች አያገኙትም።",
     "How will this device work?": "ይህ መሣሪያ እንዴት ይሥራ?",
     "Pick once. You can change it later from this screen.": "አንዴ ይምረጡ። በኋላ ከዚህ ገጽ መቀየር ይቻላል።",
     "Join the Main": "ከዋናው ጋር ይገናኙ",
@@ -35,6 +36,7 @@ const T = {
     "this device's Kimem": "የዚህ መሣሪያ ቅመም",
   },
   om: {
+    "This device is the Main. If you pick something else, Kimem stops running here and the other devices lose it until you make it the Main again.": "Meeshaan kun Isa Ijoo dha. Yoo waan biraa filattan, Kimem asitti hojjechuu dhaabata; hanga deebitanii Isa Ijoo gootanitti meeshaaleen biroo hin argatan.",
     "How will this device work?": "Meeshaan kun akkamitti hojjeta?",
     "Pick once. You can change it later from this screen.": "Al tokko filadhaa. Booda fuula kana irraa jijjiiruun ni danda'ama.",
     "Join the Main": "Isa Ijoo wajjin walqunnamaa",
@@ -65,6 +67,7 @@ const T = {
     "this device's Kimem": "Kimem meeshaa kanaa",
   },
   ti: {
+    "This device is the Main. If you pick something else, Kimem stops running here and the other devices lose it until you make it the Main again.": "እዚ መሳርሒ እቲ ቀንዲ እዩ። ካልእ እንተመሪጽኩም ቅመም ኣብዚ ምስራሕ የቋርጽ፤ ክሳብ ደጊምኩም ቀንዲ እትገብርዎ ካልኦት መሳርሒታት ኣይረኽብዎን።",
     "How will this device work?": "እዚ መሳርሒ ብኸመይ ይሰርሕ?",
     "Pick once. You can change it later from this screen.": "ሓንሳብ ምረጹ። ደሓር ካብዚ ገጽ ክቕየር ይኽእል።",
     "Join the Main": "ምስ እቲ ቀንዲ ተራኸቡ",
@@ -135,6 +138,7 @@ function paint() {
   );
   wifi();
   resume();
+  mainWarn();
   canMain();
   renderFound();
 }
@@ -155,6 +159,11 @@ function resume() {
   const r = info.resume;
   $("resume").hidden = !r;
   if (r) $("resume-btn").textContent = t("Back to {name}", { name: r.name || t(r.mode === "main" ? "this device's Kimem" : "kimem.app") });
+}
+
+// On the Main itself: picking anything else stops Kimem here, so say so first.
+function mainWarn() {
+  $("main-warn").hidden = info.mode !== "main";
 }
 
 function canMain() {
@@ -241,4 +250,5 @@ $("by-address").onsubmit = (e) => {
 };
 
 paint();
-show(location.hash === "#join" ? "join" : "choose");
+// "Can't reach the Main" opens straight on finding it (Back shows the choices and "Back to …").
+show(location.hash === "#join" || new URLSearchParams(location.search).get("go") === "join" ? "join" : "choose");

@@ -107,8 +107,9 @@ class MainActivity : Activity() {
         bar = TextView(this).apply {
             visibility = View.GONE
             gravity = Gravity.CENTER
-            setPadding(dp(16), dp(10), dp(16), dp(10))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(dp(18), dp(14), dp(18), dp(14))
+            minHeight = dp(52)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             elevation = dp(4).toFloat()
             setOnClickListener { barTapped() }
         }
@@ -122,6 +123,13 @@ class MainActivity : Activity() {
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
             v.setPadding(b.left, b.top, b.right, b.bottom)
+            // The navigation strip is hidden but still Android's: a tap there only brings it back. The bar
+            // sits above it, or "Tap to…" does nothing (it did on the Galaxy Tab, 7 Dec).
+            val nav = insets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.systemGestures()).bottom
+            (bar.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.bottomMargin = maxOf(0, nav - b.bottom) + dp(20)
+                bar.layoutParams = lp
+            }
             WindowInsetsCompat.CONSUMED
         }
         setContentView(root)
@@ -147,14 +155,14 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun openStart(resume: Boolean = false) {
+    private fun openStart(resume: Boolean = false, go: String = "") {
         stopHealth()
         origin = null
         hideBar()
         discovery.look(false)
         // The start page asks Shell.info() for "Back to …" when Kimem was already running.
         this.resume = resume
-        web.loadUrl(START)
+        web.loadUrl(if (go.isEmpty()) START else "$START?go=$go")
     }
     private var resume = false
 
@@ -253,6 +261,8 @@ class MainActivity : Activity() {
                             if (noLan) showBar() else hideBar()
                         }
                         healthResult(ok)
+                        // Still lost: the words follow the Wi-Fi (off it, back on it).
+                        if (lost) showBar()
                     }
                 }.start()
                 main.postDelayed(this, if (lost) 3000 else 8000)
@@ -328,7 +338,8 @@ class MainActivity : Activity() {
     private fun showBar() {
         val (text, fg, bg) = when {
             lost && mode == "main" -> Triple(s("Kimem on this device is starting again…"), INK, WARN_SOFT)
-            lost -> Triple(s("The Main isn't answering. Searching for it… If the Wi-Fi is down, join the Main's hotspot. Tap to change."), BAD, BAD_SOFT)
+            lost && offWifi() -> Triple(s("This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot."), BAD, BAD_SOFT)
+            lost -> Triple(s("Can't reach the Main. Looking for it on this Wi-Fi… Tap to find it or scan its QR code."), BAD, BAD_SOFT)
             noLan && mode == "main" -> Triple(s("No Wi-Fi: the other devices can't reach this Main. Tap to turn on its hotspot."), INK, WARN_SOFT)
             updateReady -> Triple(s("A Kimem update is ready. Tap to install."), ACCENT, ACCENT_SOFT)
             else -> return hideBar()
@@ -348,7 +359,8 @@ class MainActivity : Activity() {
 
     private fun barTapped() {
         when {
-            lost && mode == "join" -> openStart(resume = true)
+            lost && mode == "join" && offWifi() -> openWifi()
+            lost && mode == "join" -> openStart(resume = true, go = "join")
             noLan && mode == "main" -> openHotspot()
             updateReady && !lost -> installApk()
         }
@@ -359,6 +371,18 @@ class MainActivity : Activity() {
      * hotspot. Android lets no app switch it on, so this opens the switch. Staff phones that saved the
      * hotspot once at setup move to it by themselves and find the Main (Discovery's search).
      */
+    /** No Wi-Fi network at all on this device (not on the router, not on the Main's hotspot). */
+    private fun offWifi() = Discovery.localAddresses().isEmpty()
+
+    /** Android's Wi-Fi list (a panel over Kimem on Android 10+). Back returns here and the search goes on. */
+    private fun openWifi() {
+        val tries = listOfNotNull(
+            if (Build.VERSION.SDK_INT >= 29) Intent(Settings.Panel.ACTION_WIFI) else null,
+            Intent(Settings.ACTION_WIFI_SETTINGS),
+        )
+        for (i in tries) if (runCatching { startActivity(i) }.isSuccess) return
+    }
+
     private fun openHotspot() {
         val tries = listOf(
             Intent().setClassName("com.android.settings", "com.android.settings.TetherSettings"),
@@ -466,6 +490,21 @@ class MainActivity : Activity() {
         fun resume() {
             if (ok()) main.post { openChosen() }
         }
+
+        /** Kimem's own pages (Me → This device, the sign-in page) may ask how this device works… */
+        @android.webkit.JavascriptInterface
+        fun appMode(): String {
+            if (!kimemPage()) return "{}"
+            return JSONObject().put("mode", mode).put("name", if (mode == "join") prefs.getString("mainName", "") else "").toString()
+        }
+
+        /** …and open the start page to change it ("Back to …" returns). */
+        @android.webkit.JavascriptInterface
+        fun changeMode() {
+            if (kimemPage()) main.post { openStart(resume = true) }
+        }
+
+        private fun kimemPage() = !current.startsWith(START_ORIGIN) && runCatching { allowed(Uri.parse(current)) }.getOrDefault(false)
     }
 
     /** 64-bit with the runtime inside, and memory for the database and the server (3 GB, a little less is reported). */
@@ -697,18 +736,24 @@ class MainActivity : Activity() {
 
         private val BAR = mapOf(
             "am" to mapOf(
+                "This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot." to "ይህ መሣሪያ ዋይፋይ ላይ አይደለም። እዚህ ይንኩና የምግብ ቤቱን ዋይፋይ ወይም የዋናውን ሆትስፖት ይቀላቀሉ።",
+                "Can't reach the Main. Looking for it on this Wi-Fi… Tap to find it or scan its QR code." to "ዋናውን ማግኘት አልተቻለም። በዚህ ዋይፋይ ላይ እየፈለግነው ነው… ለማግኘት ወይም QR ኮዱን ለመቃኘት ይንኩ።",
                 "The Main isn't answering. Searching for it… If the Wi-Fi is down, join the Main's hotspot. Tap to change." to "ዋናው መልስ አይሰጥም። እየፈለግነው ነው… ዋይፋዩ ከጠፋ የዋናውን ሆትስፖት ይቀላቀሉ። ለመቀየር ይንኩ።",
                 "No Wi-Fi: the other devices can't reach this Main. Tap to turn on its hotspot." to "ዋይፋይ የለም፤ ሌሎቹ መሣሪያዎች ይህን ዋና ማግኘት አይችሉም። ሆትስፖቱን ለማብራት ይንኩ።",
                 "Kimem on this device is starting again…" to "በዚህ መሣሪያ ያለው ቅመም እንደገና እየጀመረ ነው…",
                 "A Kimem update is ready. Tap to install." to "አዲስ የቅመም ማሻሻያ ዝግጁ ነው። ለመጫን ይንኩ።",
             ),
             "om" to mapOf(
+                "This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot." to "Meeshaan kun Wi-Fi irra hin jiru. As tuqiitii Wi-Fi mana nyaataa ykn hotspot Isa Ijoo seenaa.",
+                "Can't reach the Main. Looking for it on this Wi-Fi… Tap to find it or scan its QR code." to "Isa Ijoo argachuun hin danda'amne. Wi-Fi kana irratti barbaadaa jirra… Argachuuf ykn QR koodii isaa iskaanii gochuuf tuqi.",
                 "The Main isn't answering. Searching for it… If the Wi-Fi is down, join the Main's hotspot. Tap to change." to "Isni Ijoo deebii hin kennu. Barbaadaa jirra… Wi-Fi'n yoo bade, hotspot Isa Ijoo itti makamaa. Jijjiiruuf tuqi.",
                 "No Wi-Fi: the other devices can't reach this Main. Tap to turn on its hotspot." to "Wi-Fi hin jiru: meeshaaleen biroo Isa Ijoo kana argachuu hin danda'an. Hotspot isaa banuuf tuqi.",
                 "Kimem on this device is starting again…" to "Kimem meeshaa kana irra jiru irra deebi'ee jalqabaa jira…",
                 "A Kimem update is ready. Tap to install." to "Fooyya'iinsi Kimem qophaa'eera. Fe'uuf tuqi.",
             ),
             "ti" to mapOf(
+                "This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot." to "እዚ መሳርሒ ኣብ ዋይፋይ የለን። ኣብዚ ጠውቑ፡ ድሕሪኡ ምስ ዋይፋይ ቤት መግቢ ወይ ሆትስፖት እቲ ቀንዲ ተራኸቡ።",
+                "Can't reach the Main. Looking for it on this Wi-Fi… Tap to find it or scan its QR code." to "ነቲ ቀንዲ ክንረኽቦ ኣይከኣልናን። ኣብዚ ዋይፋይ ንደልዮ ኣለና… ንምርካቡ ወይ QR ኮዱ ንምንባብ ጠውቑ።",
                 "The Main isn't answering. Searching for it… If the Wi-Fi is down, join the Main's hotspot. Tap to change." to "እቲ ቀንዲ መልሲ ኣይህብን። ንደልዮ ኣለና… ዋይፋይ እንተጠፊኡ ምስ ሆትስፖት እቲ ቀንዲ ተራኸቡ። ንምቕያር ጠውቑ።",
                 "No Wi-Fi: the other devices can't reach this Main. Tap to turn on its hotspot." to "ዋይፋይ የለን፤ ካልኦት መሳርሒታት ነዚ ቀንዲ ክረኽብዎ ኣይክእሉን። ሆትስፖቱ ንምውላዕ ጠውቑ።",
                 "Kimem on this device is starting again…" to "ኣብዚ መሳርሒ ዘሎ ቅመም እንደገና ይጅምር ኣሎ…",
