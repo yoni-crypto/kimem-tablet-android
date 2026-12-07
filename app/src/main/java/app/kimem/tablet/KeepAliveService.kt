@@ -10,7 +10,9 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 
 /**
@@ -26,15 +28,9 @@ class KeepAliveService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel), NotificationManager.IMPORTANCE_LOW))
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val n = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle(getString(R.string.running))
-            .setContentText(getString(R.string.running_hub))
-            .setContentIntent(open)
-            .setOngoing(true)
-            .build()
+        val n = notification(addresses())
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) else startForeground(1, n)
+        watchAddress()
 
         if (wake == null) {
             wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
@@ -51,7 +47,51 @@ class KeepAliveService : Service() {
         return START_STICKY
     }
 
+    private val handler = Handler(Looper.getMainLooper())
+    private var shown: String? = null
+
+    private fun addresses() = Discovery.localAddresses().joinToString("  ") { "http://$it:${LocalServer.PORT}" }
+
+    /**
+     * Always in the notifications on the Main: where staff phones join, and a tap opens the page with
+     * the QR code (after signing in, Kimem's own pages don't show it). Kept up to date when the address
+     * changes (the hotspot went on, another Wi-Fi).
+     */
+    private fun notification(addr: String): Notification {
+        shown = addr
+        val tap = Intent(this, MainActivity::class.java).putExtra(OPEN_BOX, true).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val open = PendingIntent.getActivity(this, 0, tap, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val text = if (addr.isEmpty()) t("No Wi-Fi: turn on this device's hotspot so the others can join.") else "${t("Staff join at")} $addr · ${t("Tap for the QR code.")}"
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notify)
+            .setContentTitle(t("Kimem is running here (the Main)"))
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentIntent(open)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun watchAddress() {
+        handler.removeCallbacksAndMessages(null)
+        handler.postDelayed(object : Runnable {
+            override fun run() {
+                Thread {
+                    val a = addresses()
+                    if (a != shown) getSystemService(NotificationManager::class.java).notify(1, notification(a))
+                }.start()
+                handler.postDelayed(this, 15_000)
+            }
+        }, 15_000)
+    }
+
+    private fun t(en: String): String {
+        val lang = getSharedPreferences("app", Context.MODE_PRIVATE).getString("lang", "")?.ifEmpty { null } ?: resources.configuration.locales[0].language
+        return WORDS[lang]?.get(en) ?: en
+    }
+
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         wake?.release()
         wifiLock?.release()
         super.onDestroy()
@@ -59,6 +99,28 @@ class KeepAliveService : Service() {
 
     companion object {
         const val CHANNEL = "running"
+        const val OPEN_BOX = "openBox"
+
+        private val WORDS = mapOf(
+            "am" to mapOf(
+                "Kimem is running here (the Main)" to "ቅመም እዚህ እየሠራ ነው (ዋናው)",
+                "Staff join at" to "ሠራተኞች የሚገናኙበት፦",
+                "Tap for the QR code." to "ለ QR ኮዱ ይንኩ።",
+                "No Wi-Fi: turn on this device's hotspot so the others can join." to "ዋይፋይ የለም፤ ሌሎቹ እንዲገናኙ የዚህን መሣሪያ ሆትስፖት ያብሩ።",
+            ),
+            "om" to mapOf(
+                "Kimem is running here (the Main)" to "Kimem asitti hojjechaa jira (Isa Ijoo)",
+                "Staff join at" to "Hojjettoonni itti makaman:",
+                "Tap for the QR code." to "Koodii QR argachuuf tuqi.",
+                "No Wi-Fi: turn on this device's hotspot so the others can join." to "Wi-Fi hin jiru: akka kaan itti makamaniif hotspot meeshaa kanaa bani.",
+            ),
+            "ti" to mapOf(
+                "Kimem is running here (the Main)" to "ቅመም ኣብዚ ይሰርሕ ኣሎ (እቲ ቀንዲ)",
+                "Staff join at" to "ሰራሕተኛታት ዝራኸብሉ፦",
+                "Tap for the QR code." to "ን QR ኮድ ጠውቑ።",
+                "No Wi-Fi: turn on this device's hotspot so the others can join." to "ዋይፋይ የለን፤ ካልኦት ክራኸቡ ሆትስፖት ናይዚ መሳርሒ ወልዑ።",
+            ),
+        )
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, KeepAliveService::class.java))

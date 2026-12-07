@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Kimem</string>
-    <string name="running">Kimem is running</string>
-    <string name="running_hub">This is the Main: the other phones and tablets connect to it. Keep it plugged in.</string>
     <string name="channel">Kimem running</string>
 </resources>

@@ -179,7 +179,7 @@ class MainActivity : Activity() {
             main.post {
                 if (isDestroyed || mode != "main") return@post
                 hideStarting()
-                open("${LocalServer.ORIGIN}/app")
+                open("${LocalServer.ORIGIN}/${if (intent?.getBooleanExtra(KeepAliveService.OPEN_BOX, false) == true) "box" else "app"}")
                 startHealth()
                 announce()
             }
@@ -216,11 +216,17 @@ class MainActivity : Activity() {
                 if (isDestroyed || mode != "main") return@Thread
                 val s = get("${LocalServer.ORIGIN}/api/box/local/status", 3000)?.let { runCatching { JSONObject(it) }.getOrNull() }
                 if (s != null && s.optBoolean("paired")) {
-                    val name = listOf(s.optString("org"), s.optString("branch")).filter { it.isNotBlank() }.joinToString(" · ")
-                    // A Kimem from before 7 Dec doesn't say its box id: the restaurant and branch name
-                    // stand in for it, so the others still find this Main on the Wi-Fi.
-                    val id = s.optString("boxId").ifEmpty { "n-" + Integer.toHexString(name.hashCode()) }
-                    discovery.announce(id, name.ifBlank { "Kimem" }, LocalServer.PORT)
+                    // Announced again whenever this device's addresses change (it turned on its hotspot,
+                    // moved to another Wi-Fi): an announcement lives on the network it was made on.
+                    var seen = ""
+                    while (!isDestroyed && mode == "main") {
+                        val now = Discovery.localAddresses().sorted().joinToString()
+                        if (now != seen) {
+                            seen = now
+                            discovery.announce(Discovery.idOf(s), Discovery.nameOf(s).ifBlank { "Kimem" }, LocalServer.PORT)
+                        }
+                        Thread.sleep(20_000)
+                    }
                     return@Thread
                 }
                 Thread.sleep(5000)
@@ -239,7 +245,15 @@ class MainActivity : Activity() {
                 val o = origin ?: return
                 Thread {
                     val ok = get("$o/api/ready", 4000) != null
-                    main.post { if (origin == o) healthResult(ok) }
+                    val lan = mode != "main" || Discovery.localAddresses().isNotEmpty()
+                    main.post {
+                        if (origin != o) return@post
+                        if (noLan == lan) {
+                            noLan = !lan
+                            if (noLan) showBar() else hideBar()
+                        }
+                        healthResult(ok)
+                    }
                 }.start()
                 main.postDelayed(this, if (lost) 3000 else 8000)
             }
@@ -279,6 +293,8 @@ class MainActivity : Activity() {
     }
 
     private var pageFailed = false
+    /** The Main has no Wi-Fi and no hotspot: nobody can reach it. */
+    private var noLan = false
 
     private fun onDiscovery(e: JSONObject) {
         // To the start page (its list), and while lost: the same Main at a new address.
@@ -291,7 +307,9 @@ class MainActivity : Activity() {
                 val hubs = e.optJSONArray("hubs") ?: return@post
                 for (i in 0 until hubs.length()) {
                     val h = hubs.getJSONObject(i)
-                    if (id.isNotEmpty() && h.optString("id") == id && h.optString("host") != prefs.getString("mainHost", "")) {
+                    // The same Main at a new address (by its id; joined before ids were kept: by its name).
+                    val same = if (id.isNotEmpty()) h.optString("id") == id else h.optString("name") == prefs.getString("mainName", "")
+                    if (same && h.optString("host") != prefs.getString("mainHost", "")) {
                         prefs.edit().putString("mainHost", h.getString("host")).putInt("mainPort", h.optInt("port", LocalServer.PORT)).apply()
                         openJoin()
                         return@post
@@ -307,7 +325,8 @@ class MainActivity : Activity() {
     private fun showBar() {
         val (text, fg, bg) = when {
             lost && mode == "main" -> Triple(s("Kimem on this device is starting again…"), INK, WARN_SOFT)
-            lost -> Triple(s("The Main isn't answering. Searching for it… Tap to change."), BAD, BAD_SOFT)
+            lost -> Triple(s("The Main isn't answering. Searching for it… If the Wi-Fi is down, join the Main's hotspot. Tap to change."), BAD, BAD_SOFT)
+            noLan && mode == "main" -> Triple(s("No Wi-Fi: the other devices can't reach this Main. Tap to turn on its hotspot."), INK, WARN_SOFT)
             updateReady -> Triple(s("A Kimem update is ready. Tap to install."), ACCENT, ACCENT_SOFT)
             else -> return hideBar()
         }
@@ -320,15 +339,30 @@ class MainActivity : Activity() {
     }
 
     private fun hideBar() {
-        if (updateReady && !lost) return showBar()
+        if ((updateReady || noLan) && !lost) return showBar()
         bar.visibility = View.GONE
     }
 
     private fun barTapped() {
         when {
             lost && mode == "join" -> openStart(resume = true)
+            noLan && mode == "main" -> openHotspot()
             updateReady && !lost -> installApk()
         }
+    }
+
+    /**
+     * The Wi-Fi went (the router lost power): the others can still reach this Main through its own
+     * hotspot. Android lets no app switch it on, so this opens the switch. Staff phones that saved the
+     * hotspot once at setup move to it by themselves and find the Main (Discovery's search).
+     */
+    private fun openHotspot() {
+        val tries = listOf(
+            Intent().setClassName("com.android.settings", "com.android.settings.TetherSettings"),
+            Intent().setClassName("com.android.settings", "com.android.settings.Settings\$TetherSettingsActivity"),
+            Intent(Settings.ACTION_WIRELESS_SETTINGS),
+        )
+        for (i in tries) if (runCatching { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
     }
 
     /** The bar's words, in the language the device is set to (the pages have their own). */
@@ -372,7 +406,7 @@ class MainActivity : Activity() {
                 if (st == null || !st.optBoolean("box")) return@Thread fail()
                 val label = name.ifBlank { listOf(st.optString("org"), st.optString("branch")).filter { it.isNotBlank() }.joinToString(" · ") }
                 prefs.edit().putString("mode", "join").putString("mainHost", host).putInt("mainPort", port)
-                    .putString("mainId", id.ifBlank { st.optString("boxId") }).putString("mainName", label).apply()
+                    .putString("mainId", id.ifBlank { Discovery.idOf(st) }).putString("mainName", label).apply()
                 main.post {
                     discovery.look(false)
                     LocalServer.stop()
@@ -583,6 +617,13 @@ class MainActivity : Activity() {
      * adb shell am start -n app.kimem.tablet.debug/app.kimem.tablet.MainActivity --es cloud http://localhost:3101
      * "--es env KIMEM_…=…" passes test settings to Kimem on this device; "--ez reset true" opens the start page.
      */
+    /** "Kimem is running" tapped on the Main: its page with the address and QR code. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(KeepAliveService.OPEN_BOX, false) && mode == "main" && origin == LocalServer.ORIGIN) open("${LocalServer.ORIGIN}/box")
+    }
+
     private fun devOptions() {
         if (!BuildConfig.DEBUG) return
         val c = intent?.getStringExtra("cloud")
@@ -653,17 +694,20 @@ class MainActivity : Activity() {
 
         private val BAR = mapOf(
             "am" to mapOf(
-                "The Main isn't answering. Searching for it… Tap to change." to "ዋናው መልስ አይሰጥም። እየፈለግነው ነው… ለመቀየር ይንኩ።",
+                "The Main isn't answering. Searching for it… If the Wi-Fi is down, join the Main's hotspot. Tap to change." to "ዋናው መልስ አይሰጥም። እየፈለግነው ነው… ዋይፋዩ ከጠፋ የዋናውን ሆትስፖት ይቀላቀሉ። ለመቀየር ይንኩ።",
+                "No Wi-Fi: the other devices can't reach this Main. Tap to turn on its hotspot." to "ዋይፋይ የለም፤ ሌሎቹ መሣሪያዎች ይህን ዋና ማግኘት አይችሉም። ሆትስፖቱን ለማብራት ይንኩ።",
                 "Kimem on this device is starting again…" to "በዚህ መሣሪያ ያለው ቅመም እንደገና እየጀመረ ነው…",
                 "A Kimem update is ready. Tap to install." to "አዲስ የቅመም ማሻሻያ ዝግጁ ነው። ለመጫን ይንኩ።",
             ),
             "om" to mapOf(
-                "The Main isn't answering. Searching for it… Tap to change." to "Isni Ijoo deebii hin kennu. Barbaadaa jirra… Jijjiiruuf tuqi.",
+                "The Main isn't answering. Searching for it… If the Wi-Fi is down, join the Main's hotspot. Tap to change." to "Isni Ijoo deebii hin kennu. Barbaadaa jirra… Wi-Fi'n yoo bade, hotspot Isa Ijoo itti makamaa. Jijjiiruuf tuqi.",
+                "No Wi-Fi: the other devices can't reach this Main. Tap to turn on its hotspot." to "Wi-Fi hin jiru: meeshaaleen biroo Isa Ijoo kana argachuu hin danda'an. Hotspot isaa banuuf tuqi.",
                 "Kimem on this device is starting again…" to "Kimem meeshaa kana irra jiru irra deebi'ee jalqabaa jira…",
                 "A Kimem update is ready. Tap to install." to "Fooyya'iinsi Kimem qophaa'eera. Fe'uuf tuqi.",
             ),
             "ti" to mapOf(
-                "The Main isn't answering. Searching for it… Tap to change." to "እቲ ቀንዲ መልሲ ኣይህብን። ንደልዮ ኣለና… ንምቕያር ጠውቑ።",
+                "The Main isn't answering. Searching for it… If the Wi-Fi is down, join the Main's hotspot. Tap to change." to "እቲ ቀንዲ መልሲ ኣይህብን። ንደልዮ ኣለና… ዋይፋይ እንተጠፊኡ ምስ ሆትስፖት እቲ ቀንዲ ተራኸቡ። ንምቕያር ጠውቑ።",
+                "No Wi-Fi: the other devices can't reach this Main. Tap to turn on its hotspot." to "ዋይፋይ የለን፤ ካልኦት መሳርሒታት ነዚ ቀንዲ ክረኽብዎ ኣይክእሉን። ሆትስፖቱ ንምውላዕ ጠውቑ።",
                 "Kimem on this device is starting again…" to "ኣብዚ መሳርሒ ዘሎ ቅመም እንደገና ይጅምር ኣሎ…",
                 "A Kimem update is ready. Tap to install." to "ሓድሽ ምምሕያሽ ቅመም ድሉው እዩ። ንምጽዓን ጠውቑ።",
             ),
