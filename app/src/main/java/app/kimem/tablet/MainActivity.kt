@@ -40,6 +40,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.webkit.WebViewAssetLoader
+import com.google.zxing.client.android.Intents
+import com.google.zxing.integration.android.IntentIntegrator
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -379,6 +381,21 @@ class MainActivity : Activity() {
             }.start()
         }
 
+        /** Opens the camera to scan the QR code on the Main's screen; the answer comes back as "scanned". */
+        @android.webkit.JavascriptInterface
+        fun scan() {
+            if (!ok()) return
+            main.post {
+                IntentIntegrator(this@MainActivity)
+                    .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                    .setPrompt("")
+                    .setBeepEnabled(false)
+                    .setOrientationLocked(false)
+                    .addExtra(Intents.Scan.SCAN_TYPE, Intents.Scan.MIXED_SCAN)
+                    .initiateScan()
+            }
+        }
+
         private fun fail() {
             main.post { web.evaluateJavascript("window.__shell&&window.__shell({t:'join-failed'})", null) }
         }
@@ -497,7 +514,10 @@ class MainActivity : Activity() {
 
     @Deprecated("Activity result API needs AndroidX Activity; this is a plain Activity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == PICK) {
+        if (requestCode == IntentIntegrator.REQUEST_CODE) {
+            val text = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)?.contents ?: return
+            web.evaluateJavascript("window.__shell&&window.__shell({t:'scanned',text:${JSONObject.quote(text)}})", null)
+        } else if (requestCode == PICK) {
             files?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
             files = null
         } else super.onActivityResult(requestCode, resultCode, data)

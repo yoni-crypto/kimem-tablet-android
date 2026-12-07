@@ -52,3 +52,6 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-col
 .facts { margin: 0 0 8px; padding-left: 18px; display: grid; gap: 8px; color: var(--ink-2); font-size: 14px; }
 .err { margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--bad-soft); color: var(--bad); font-size: 13.5px; }
 [hidden] { display: none !important; }
+
+.scan { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; }
+.scan svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }

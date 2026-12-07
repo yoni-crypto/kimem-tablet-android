@@ -19,6 +19,8 @@ const T = {
     "Nothing found? On the Main, open Kimem: its address is on the screen. Type it here.": "ምንም አልተገኘም? በዋናው ላይ ቅመምን ይክፈቱ፤ አድራሻው ገጹ ላይ አለ። እዚህ ይጻፉት።",
     "The Main's address": "የዋናው አድራሻ",
     "Connect": "አገናኝ",
+    "Scan the Main's QR code": "የዋናውን QR ኮድ ይቃኙ",
+    "That QR code isn't a Kimem Main. Scan the one on the Main's screen.": "ይህ QR ኮድ የቅመም ዋና አይደለም። በዋናው ገጽ ላይ ያለውን ይቃኙ።",
     "Keep it plugged in and switched on all through service. If it goes off, the other devices wait until it's back.": "በሥራ ሰዓት ሁሉ ቻርጅ ላይ እና በርቶ ያቆዩት። ከጠፋ ሌሎቹ መሣሪያዎች እስኪመለስ ይጠብቃሉ።",
     "The first time it needs internet for a few minutes: you'll type the 6-digit code from kimem.app → Settings → Kimem Box.": "የመጀመሪያው ጊዜ ለጥቂት ደቂቃዎች ኢንተርኔት ያስፈልገዋል፤ ከ kimem.app → ማስተካከያ → ቅመም ቦክስ የሚገኘውን ባለ 6 አሃዝ ኮድ ይጽፋሉ።",
     "After that it works with no internet. It sends the day to kimem.app whenever the internet is there.": "ከዚያ በኋላ ያለ ኢንተርኔት ይሠራል። ኢንተርኔት ሲኖር የቀኑን ሥራ ወደ kimem.app ይልካል።",
@@ -47,6 +49,8 @@ const T = {
     "Nothing found? On the Main, open Kimem: its address is on the screen. Type it here.": "Homtuu hin argamne? Isa Ijoo irratti Kimem bani: teessoon isaa fuula irra jira. Asitti barreessi.",
     "The Main's address": "Teessoo Isa Ijoo",
     "Connect": "Walqunnamsiisi",
+    "Scan the Main's QR code": "QR koodii Isa Ijoo iskaanii godhaa",
+    "That QR code isn't a Kimem Main. Scan the one on the Main's screen.": "QR koodiin kun kan Kimem Isa Ijoo miti. Isa fuula Isa Ijoo irra jiru iskaanii godhaa.",
     "Keep it plugged in and switched on all through service. If it goes off, the other devices wait until it's back.": "Yeroo tajaajilaa guutuu chaarjii irratti fi banamee haa turu. Yoo dhaame, meeshaaleen biroo hanga inni deebi'utti eegu.",
     "The first time it needs internet for a few minutes: you'll type the 6-digit code from kimem.app → Settings → Kimem Box.": "Yeroo jalqabaa daqiiqaa muraasaaf interneetii barbaada: koodii lakkoofsa 6 kimem.app → Qindaa'ina → Kimem Box irraa barreessitu.",
     "After that it works with no internet. It sends the day to kimem.app whenever the internet is there.": "Sana booda interneetii malee hojjeta. Yeroo interneetiin jiru hojii guyyaa kimem.app tti erga.",
@@ -75,6 +79,8 @@ const T = {
     "Nothing found? On the Main, open Kimem: its address is on the screen. Type it here.": "ዋላ ሓደ ኣይተረኽበን? ኣብቲ ቀንዲ ቅመም ክፈቱ፤ ኣድራሻኡ ኣብ ገጹ ኣሎ። ኣብዚ ጽሓፍዎ።",
     "The Main's address": "ኣድራሻ እቲ ቀንዲ",
     "Connect": "ኣራኽብ",
+    "Scan the Main's QR code": "ናይ እቲ ቀንዲ QR ኮድ ስካን ግበሩ",
+    "That QR code isn't a Kimem Main. Scan the one on the Main's screen.": "እዚ QR ኮድ ናይ ቅመም ቀንዲ ኣይኮነን። ነቲ ኣብ ገጽ እቲ ቀንዲ ዘሎ ስካን ግበሩ።",
     "Keep it plugged in and switched on all through service. If it goes off, the other devices wait until it's back.": "ኣብ ግዜ ስራሕ ብሙሉኡ ቻርጅ ኣብ ልዕሊን ተወሊዑን ይጽናሕ። እንተጠፊኡ እቶም ካልኦት ክሳብ ዝምለስ ይጽበዩ።",
     "The first time it needs internet for a few minutes: you'll type the 6-digit code from kimem.app → Settings → Kimem Box.": "ናይ መጀመርታ ግዜ ንሒደት ደቓይቕ ኢንተርነት የድልዮ፤ ካብ kimem.app → ምትዕርራይ → ቅመም ቦክስ ዘሎ 6 ኣሃዝ ኮድ ትጽሕፉ።",
     "After that it works with no internet. It sends the day to kimem.app whenever the internet is there.": "ድሕሪኡ ብዘይ ኢንተርነት ይሰርሕ። ኢንተርነት ምስ ዝህሉ ስራሕ መዓልቲ ናብ kimem.app ይሰድድ።",
@@ -197,6 +203,16 @@ window.__shell = (e) => {
   } else if (e.t === "wifi") {
     info.wifi = e.name || "";
     wifi();
+  } else if (e.t === "scanned") {
+    // The Main's QR code is its address, e.g. http://192.168.1.7:3300
+    const m = /^https?:\/\/([\w.-]+)(?::(\d+))?(\/|$)/i.exec(String(e.text || "").trim());
+    if (!m) {
+      $("join-err").hidden = false;
+      $("join-err").textContent = t("That QR code isn't a Kimem Main. Scan the one on the Main's screen.");
+      return;
+    }
+    $("addr").value = m[2] ? `${m[1]}:${m[2]}` : m[1];
+    join(m[1], m[2] || 3300, "", "");
   } else if (e.t === "join-failed") {
     const btn = document.querySelector("#by-address .btn");
     btn.disabled = false;
@@ -208,6 +224,10 @@ window.__shell = (e) => {
 
 $("go-join").onclick = () => show("join");
 $("go-main").onclick = () => show("main");
+$("scan").onclick = () => {
+  $("join-err").hidden = true;
+  native?.scan?.();
+};
 $("go-cloud").onclick = () => native?.useCloud();
 $("main-go").onclick = () => native?.makeMain();
 $("resume-btn").onclick = () => native?.resume();
