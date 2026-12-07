@@ -39,6 +39,9 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            // One key for every test build too, so a new one installs over the last (CI makes a new
+            // throwaway debug key each run otherwise).
+            if (keystore != null) signingConfig = signingConfigs.getByName("release")
         }
         release {
             isMinifyEnabled = true
