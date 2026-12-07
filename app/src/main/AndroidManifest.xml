@@ -47,6 +47,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- kimem.app's "Open the box" on an Android phone: kimem://open?url=http://<Main>:3300/… -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="kimem" android:host="open" />
+            </intent-filter>
         </activity>
 
         <service

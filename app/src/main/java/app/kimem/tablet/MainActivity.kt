@@ -136,6 +136,7 @@ class MainActivity : Activity() {
         immersive()
         devOptions()
         openChosen()
+        main.post { openLink(intent) }
         updater.start()
     }
 
@@ -731,6 +732,22 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra(KeepAliveService.OPEN_BOX, false) && mode == "main" && origin == LocalServer.ORIGIN) open("${LocalServer.ORIGIN}/box")
+        openLink(intent)
+    }
+
+    /**
+     * kimem.app's "Open the box" on this phone: the Main's page (signed in by the link), inside the app
+     * instead of Chrome. Only Kimem on this restaurant's network (http, local address, port 3300). On the
+     * Main itself there is nothing to open: it already is the box.
+     */
+    private fun openLink(i: Intent?) {
+        val d = i?.data ?: return
+        if (d.scheme != "kimem" || d.host != "open") return
+        val u = runCatching { Uri.parse(d.getQueryParameter("url") ?: "") }.getOrNull() ?: return
+        if (u.scheme != "http" || !Net.isLocal(u.host) || (if (u.port > 0) u.port else 80) != LocalServer.PORT) return
+        i.data = null
+        if (mode == "main") return
+        web.loadUrl(u.toString())
     }
 
     private fun devOptions() {
