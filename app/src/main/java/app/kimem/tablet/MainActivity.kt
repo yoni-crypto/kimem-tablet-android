@@ -307,10 +307,13 @@ class MainActivity : Activity() {
                 val hubs = e.optJSONArray("hubs") ?: return@post
                 for (i in 0 until hubs.length()) {
                     val h = hubs.getJSONObject(i)
-                    // The same Main at a new address (by its id; joined before ids were kept: by its name).
-                    val same = if (id.isNotEmpty()) h.optString("id") == id else h.optString("name") == prefs.getString("mainName", "")
+                    // The same Main at a new address: by its id, or by "org · branch". The name matters
+                    // too: a Main that updated Kimem goes from a stand-in id to its real box id.
+                    val name = prefs.getString("mainName", "") ?: ""
+                    val same = (id.isNotEmpty() && h.optString("id") == id) || (name.isNotEmpty() && h.optString("name") == name)
                     if (same && h.optString("host") != prefs.getString("mainHost", "")) {
-                        prefs.edit().putString("mainHost", h.getString("host")).putInt("mainPort", h.optInt("port", LocalServer.PORT)).apply()
+                        prefs.edit().putString("mainHost", h.getString("host")).putInt("mainPort", h.optInt("port", LocalServer.PORT))
+                            .putString("mainId", h.optString("id").ifBlank { id }).apply()
                         openJoin()
                         return@post
                     }
