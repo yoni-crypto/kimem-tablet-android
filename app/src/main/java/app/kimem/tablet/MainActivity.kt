@@ -213,9 +213,12 @@ class MainActivity : Activity() {
             for (i in 0 until 600) {
                 if (isDestroyed || mode != "main") return@Thread
                 val s = get("${LocalServer.ORIGIN}/api/box/local/status", 3000)?.let { runCatching { JSONObject(it) }.getOrNull() }
-                if (s != null && s.optBoolean("paired") && s.optString("boxId").isNotEmpty()) {
+                if (s != null && s.optBoolean("paired")) {
                     val name = listOf(s.optString("org"), s.optString("branch")).filter { it.isNotBlank() }.joinToString(" · ")
-                    discovery.announce(s.getString("boxId"), name.ifBlank { "Kimem" }, LocalServer.PORT)
+                    // A Kimem from before 7 Dec doesn't say its box id: the restaurant and branch name
+                    // stand in for it, so the others still find this Main on the Wi-Fi.
+                    val id = s.optString("boxId").ifEmpty { "n-" + Integer.toHexString(name.hashCode()) }
+                    discovery.announce(id, name.ifBlank { "Kimem" }, LocalServer.PORT)
                     return@Thread
                 }
                 Thread.sleep(5000)
