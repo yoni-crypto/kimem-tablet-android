@@ -13,8 +13,8 @@ import { cpSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } fr
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const TAG = "node24.22.3-pglite0.6.1-r1";
-const SHA256 = process.env.KIMEM_RUNTIME_SHA256 ?? "d72a9787efbd5bf7dafc47b2f6e9176554e78d521b2d09d96a073a4d8eaa5b95";
+const TAG = "node24.22.3-pglite0.6.1-r2";
+const SHA256 = process.env.KIMEM_RUNTIME_SHA256 ?? "c2fcadc2ea54f277a454bcb6a66428cc6e6b762f9ec0e0086789f27efa6475db";
 const URL = `https://github.com/yoni-crypto/kimem-tablet-android/releases/download/runtime-${TAG}/kimem-runtime-${TAG}.tar.gz`;
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const out = join(root, "app/runtime");

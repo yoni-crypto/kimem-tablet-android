@@ -12,9 +12,13 @@
 set -eu
 OUT="${1:?folder for the result}"
 TERMUX=https://packages.termux.dev/apt/termux-main
-TAG=node24.22.3-pglite0.6.1-r1
+TAG=node24.22.3-pglite0.6.1-r2
 PGLITE=0.6.1
 ARGON2=2.2.2
+# argon2 built from source for plain ARMv8.0 (.github/workflows/argon2.yml): npm's Android build uses
+# ARMv8.1 atomics and dies with SIGILL on chips like the Snapdragon 662 (Galaxy Tab A7).
+ARGON2_URL=https://github.com/yoni-crypto/kimem-tablet-android/releases/download/argon2-2.2.2-armv8a/libkargon2.so
+ARGON2_SHA256=194bc8fe4ef9fd869516809a2cc6b4f3c50eb49bdb6783ea6023137df0ec2ec8
 PATCHELF=0.19.3.0
 
 # name  file in the Termux pool  sha256
@@ -85,10 +89,9 @@ for f in "$LIB"/*.so; do
 done
 
 echo "npm: argon2 $ARGON2, pglite $PGLITE"
-(cd "$W" && npm pack -s "@node-rs/argon2-android-arm64@$ARGON2" "@electric-sql/pglite@$PGLITE" >/dev/null)
-tar -C "$W" -xzf "$W"/node-rs-argon2-android-arm64-*.tgz package/argon2.android-arm64.node
-mv "$W/package/argon2.android-arm64.node" "$LIB/libkargon2.so"
-rm -rf "$W/package"
+(cd "$W" && npm pack -s "@electric-sql/pglite@$PGLITE" >/dev/null)
+curl -fsSL "$ARGON2_URL" -o "$LIB/libkargon2.so"
+echo "$ARGON2_SHA256  $LIB/libkargon2.so" | sha256sum -c -
 tar -C "$W" -xzf "$W"/electric-sql-pglite-*.tgz
 # PGlite as Kimem uses it: Node, no extensions, no source maps or types.
 (cd "$W/package" && rm -rf dist/*.tar.gz dist/*.map dist/**/*.map dist/*.d.ts dist/*.d.cts dist/**/*.d.ts dist/**/*.d.cts dist/*.cjs dist/contrib)
@@ -98,7 +101,7 @@ chmod 755 "$LIB"/*.so
 cat > "$W/rt/VERSION" <<EOF
 $TAG
 node $(echo "$PKGS" | awk '$1=="nodejs-lts"{print $2}') (Termux)
-argon2-android-arm64 $ARGON2, pglite $PGLITE
+argon2 $ARGON2 built for ARMv8.0 (release argon2-2.2.2-armv8a), pglite $PGLITE
 EOF
 tar -C "$W/rt" -czf "$OUT/kimem-runtime-$TAG.tar.gz" .
 echo "made $OUT/kimem-runtime-$TAG.tar.gz ($(du -h "$OUT/kimem-runtime-$TAG.tar.gz" | cut -f1))"
