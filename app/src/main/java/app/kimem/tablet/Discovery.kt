@@ -64,22 +64,36 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
         calling = null
     }
 
-    /** Joining: hears the Main's call; the address is checked (status) before it's listed. */
+    @Volatile private var listener: Thread? = null
+
+    /**
+     * Joining: hears the Main's call; the address is checked (status) before it's listed. One listener
+     * for the app's whole life, opened once: before 1.43 each search opened its own, and a new search
+     * right after the last (the Wi-Fi changed) found the port still taken, gave up without a word and
+     * heard nothing until the app was closed and opened again.
+     */
     private fun listenLoop() {
-        Thread {
-            val sock = runCatching {
-                DatagramSocket(null).apply {
-                    reuseAddress = true
-                    broadcast = true
-                    soTimeout = 1000
-                    bind(InetSocketAddress(BEACON))
-                }
-            }.getOrElse { Log.w(TAG, "listen failed: $it"); return@Thread }
+        if (listener?.isAlive == true) return
+        listener = Thread {
+            var sock: DatagramSocket? = null
+            while (sock == null) {
+                sock = runCatching {
+                    DatagramSocket(null).apply {
+                        reuseAddress = true
+                        broadcast = true
+                        soTimeout = 1000
+                        bind(InetSocketAddress(BEACON))
+                    }
+                }.getOrElse { Log.w(TAG, "listen: $it, again in 2 s"); null }
+                if (sock == null) try { Thread.sleep(2000) } catch (_: InterruptedException) { return@Thread }
+            }
             sock.use {
                 val buf = ByteArray(1024)
-                while (synchronized(this) { discovery != null }) {
+                while (true) {
                     val p = DatagramPacket(buf, buf.size)
                     try { it.receive(p) } catch (_: Exception) { continue }
+                    // Heard while not looking: nothing to do with it.
+                    if (synchronized(this) { discovery == null }) continue
                     val j = runCatching { JSONObject(String(p.data, 0, p.length)) }.getOrNull() ?: continue
                     if (j.optInt("kimem") != 1) continue
                     val host = p.address?.hostAddress ?: continue
@@ -91,6 +105,19 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
                 }
             }
         }.apply { isDaemon = true; start() }
+    }
+
+    /**
+     * The Wi-Fi changed (the router went, the Main's hotspot came): look again from scratch, at once.
+     * Addresses heard on the old network mean nothing on the new one.
+     */
+    fun restart() {
+        synchronized(this) {
+            if (discovery == null) return
+            look(false)
+            found.clear()
+            look(true)
+        }
     }
 
     /** Kimem answers at this address: it goes on the list. */
@@ -162,10 +189,14 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
     }
 
     /** While looking: the hotspot's own address every 3 s, the whole network every 15 s. */
+    @Volatile private var round = 0
+
     private fun sweepLoop() {
+        // One loop per search: a restart ends the old loop instead of running two side by side.
+        val mine = ++round
         Thread {
             var n = 0
-            while (synchronized(this) { discovery != null }) {
+            while (synchronized(this) { discovery != null } && round == mine) {
                 if (n++ % 5 == 0) sweep() else gateway()?.let { check(it, PORT_DEFAULT) }
                 Thread.sleep(3000)
             }

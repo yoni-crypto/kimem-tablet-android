@@ -80,6 +80,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Net.init(this)
+        watchNetwork()
         discovery = Discovery(this, ::onDiscovery)
         updater = Updater(this) { main.post { updateReady = true; showBar() } }
 
@@ -92,6 +93,8 @@ class MainActivity : Activity() {
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.textZoom = 100
+            // kimem.app's pages know they're inside the app (no service worker here, see pwa.tsx).
+            settings.userAgentString = settings.userAgentString + " KimemApp/" + BuildConfig.VERSION_NAME
             // The Main is plain http on the Wi-Fi; kimem.app is https. Nothing else loads (see allowed()).
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             // Keep the screen running behind other apps: a new order must still ring.
@@ -213,6 +216,8 @@ class MainActivity : Activity() {
             discovery.look(false)
         }
         hideBar()
+        // Say it in plain words: staff see the screen change and need to know nothing is wrong.
+        if (from != null && from != to) tell(if (to == BuildConfig.CLOUD) "Internet is back. Working on kimem.app again." else "No internet. Working on the restaurant's Main tablet now; nothing is lost.")
         open(to + path)
     }
 
@@ -314,11 +319,63 @@ class MainActivity : Activity() {
                         if (lost) showBar()
                     }
                 }.start()
-                main.postDelayed(this, if (lost) 3000 else 8000)
+                main.postDelayed(this, if (lost || misses > 0) 3000 else 8000)
             }
         }
         health = r
         main.postDelayed(r, 4000)
+    }
+
+    /** Look now instead of at the next beat (a page failed, the Wi-Fi changed). */
+    private fun checkNow() {
+        val r = health ?: return
+        main.removeCallbacks(r)
+        main.post(r)
+    }
+
+    /**
+     * The Wi-Fi changed: the router went, the Main's hotspot came, the internet came back. Act at once,
+     * as if the app had just been opened: the pages follow the new network, the search for the Main
+     * starts again from scratch on it, and the health check runs now rather than in 8 s. Before 1.43
+     * the app kept looking on the old network until it was closed and opened again.
+     */
+    private val netChanged = Runnable {
+        if (isDestroyed) return@Runnable
+        if (mode == "join") Net.pagesOnWifi(origin != null && origin != BuildConfig.CLOUD)
+        discovery.restart()
+        if (current.startsWith(START_ORIGIN)) sendWifi()
+        if (lost || pageFailed) showBar()
+        checkNow()
+    }
+
+    private val netCallback = object : android.net.ConnectivityManager.NetworkCallback() {
+        private fun changed() {
+            // Android reports a switch as several events in a row: act once they settle.
+            main.removeCallbacks(netChanged)
+            main.postDelayed(netChanged, 1200)
+        }
+        override fun onAvailable(network: android.net.Network) = changed()
+        override fun onLost(network: android.net.Network) = changed()
+        override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+            // Only "has internet now / not anymore", not every signal-strength change.
+            val v = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            if (validated[network] != v) {
+                validated[network] = v
+                changed()
+            }
+        }
+        override fun onLinkPropertiesChanged(network: android.net.Network, lp: android.net.LinkProperties) = changed()
+    }
+    private val validated = java.util.concurrent.ConcurrentHashMap<android.net.Network, Boolean>()
+
+    private fun watchNetwork() {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val req = android.net.NetworkRequest.Builder()
+            .addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+            .addTransportType(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
+            .addTransportType(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+            .build()
+        runCatching { cm.registerNetworkCallback(req, netCallback) }
     }
 
     private fun stopHealth() {
@@ -384,9 +441,21 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------------------------------------
     // The bar at the bottom: the Main is gone, or an update is ready. Never covers a whole page.
 
+    /** A few seconds of "what just happened" after the app moved between kimem.app and the Main. */
+    private var notice: Pair<String, Long>? = null
+
+    private fun tell(en: String) {
+        notice = en to System.currentTimeMillis() + 7000
+        showBar()
+        main.postDelayed({ if ((notice?.second ?: 0) <= System.currentTimeMillis()) { notice = null; hideBar() } }, 7100)
+    }
+
     private fun showBar() {
+        val n = notice?.takeIf { it.second > System.currentTimeMillis() }
         val (text, fg, bg) = when {
+            n != null && !lost -> Triple(s(n.first), INK, ACCENT_SOFT)
             lost && mode == "main" -> Triple(s("Kimem on this device is starting again…"), INK, WARN_SOFT)
+            lost && mode == "join" && origin == BuildConfig.CLOUD && !offWifi() -> Triple(s("No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot."), BAD, BAD_SOFT)
             lost && offWifi() -> Triple(s("This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot."), BAD, BAD_SOFT)
             lost -> Triple(s("Can't reach the Main. Looking for it on this Wi-Fi… Tap to find it or scan its QR code."), BAD, BAD_SOFT)
             noLan && mode == "main" -> Triple(s("No Wi-Fi: the other devices can't reach this Main. Tap to turn on its hotspot."), INK, WARN_SOFT)
@@ -402,6 +471,7 @@ class MainActivity : Activity() {
     }
 
     private fun hideBar() {
+        if (notice?.let { it.second > System.currentTimeMillis() } == true && !lost) return showBar()
         if ((updateReady || noLan) && !lost) return showBar()
         bar.visibility = View.GONE
     }
@@ -625,6 +695,20 @@ class MainActivity : Activity() {
         override fun onPageFinished(view: WebView, url: String?) {
             // The start page's "On Wi-Fi" line, from what the device says now (not only at load).
             if (url?.startsWith(START_ORIGIN) == true) sendWifi()
+            else if (url?.startsWith("http") == true) {
+                // A service worker kimem.app put here before 1.43 answers a lost connection with its own
+                // "No internet" page: the app saw a page that loaded, not a failure, and stayed on it
+                // (no photos, Try again went nowhere) until it was closed. Gone at once, and its page
+                // counts as the failure it is.
+                view.evaluateJavascript("navigator.serviceWorker&&navigator.serviceWorker.getRegistrations().then(function(r){r.forEach(function(x){x.unregister()})}).catch(function(){})", null)
+                if (view.title?.startsWith("Offline") == true && origin != null) {
+                    pageFailed = true
+                    view.loadDataWithBaseURL(null, WAITING, "text/html", "utf-8", null)
+                    misses = 1
+                    checkNow()
+                    return
+                }
+            }
             val o = origin
             if (!pageFailed && o != null && url != null && url.startsWith(o)) lastGood = url
         }
@@ -803,6 +887,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        runCatching { (getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).unregisterNetworkCallback(netCallback) }
+        main.removeCallbacks(netChanged)
         stopHealth()
         discovery.stop()
         web.destroy()
@@ -832,6 +918,9 @@ class MainActivity : Activity() {
 
         private val BAR = mapOf(
             "am" to mapOf(
+                "No internet. Working on the restaurant's Main tablet now; nothing is lost." to "ኢንተርኔት የለም። አሁን በምግብ ቤቱ ዋና ታብሌት ላይ እየሠራ ነው፤ ምንም አይጠፋም።",
+                "Internet is back. Working on kimem.app again." to "ኢንተርኔት ተመልሷል። እንደገና በ kimem.app ላይ እየሠራ ነው።",
+                "No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot." to "ኢንተርኔት የለም። የምግብ ቤቱን ዋና ታብሌት እየፈለግን ነው… ዋይፋዩ ከጠፋ እዚህ ይንኩና የዋናውን ሆትስፖት ይቀላቀሉ።",
                 "This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot." to "ይህ መሣሪያ ዋይፋይ ላይ አይደለም። እዚህ ይንኩና የምግብ ቤቱን ዋይፋይ ወይም የዋናውን ሆትስፖት ይቀላቀሉ።",
                 "Can't reach the Main. Looking for it on this Wi-Fi… Tap to find it or scan its QR code." to "ዋናውን ማግኘት አልተቻለም። በዚህ ዋይፋይ ላይ እየፈለግነው ነው… ለማግኘት ወይም QR ኮዱን ለመቃኘት ይንኩ።",
                 "The Main isn't answering. Searching for it… If the Wi-Fi is down, join the Main's hotspot. Tap to change." to "ዋናው መልስ አይሰጥም። እየፈለግነው ነው… ዋይፋዩ ከጠፋ የዋናውን ሆትስፖት ይቀላቀሉ። ለመቀየር ይንኩ።",
@@ -840,6 +929,9 @@ class MainActivity : Activity() {
                 "A Kimem update is ready. Tap to install." to "አዲስ የቅመም ማሻሻያ ዝግጁ ነው። ለመጫን ይንኩ።",
             ),
             "om" to mapOf(
+                "No internet. Working on the restaurant's Main tablet now; nothing is lost." to "Interneetiin hin jiru. Amma taabileetii Ijoo mana nyaataa irratti hojjechaa jira; homtuu hin badu.",
+                "Internet is back. Working on kimem.app again." to "Interneetiin deebi'eera. Ammas kimem.app irratti hojjechaa jira.",
+                "No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot." to "Interneetiin hin jiru. Taabileetii Ijoo mana nyaataa barbaadaa jirra… Wi-Fi'n yoo dhaame, as tuqiitii hotspot Isa Ijoo seenaa.",
                 "This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot." to "Meeshaan kun Wi-Fi irra hin jiru. As tuqiitii Wi-Fi mana nyaataa ykn hotspot Isa Ijoo seenaa.",
                 "Can't reach the Main. Looking for it on this Wi-Fi… Tap to find it or scan its QR code." to "Isa Ijoo argachuun hin danda'amne. Wi-Fi kana irratti barbaadaa jirra… Argachuuf ykn QR koodii isaa iskaanii gochuuf tuqi.",
                 "The Main isn't answering. Searching for it… If the Wi-Fi is down, join the Main's hotspot. Tap to change." to "Isni Ijoo deebii hin kennu. Barbaadaa jirra… Wi-Fi'n yoo bade, hotspot Isa Ijoo itti makamaa. Jijjiiruuf tuqi.",
@@ -848,6 +940,9 @@ class MainActivity : Activity() {
                 "A Kimem update is ready. Tap to install." to "Fooyya'iinsi Kimem qophaa'eera. Fe'uuf tuqi.",
             ),
             "ti" to mapOf(
+                "No internet. Working on the restaurant's Main tablet now; nothing is lost." to "ኢንተርነት የለን። ሕጂ ኣብቲ ቀንዲ ታብሌት ቤት መግቢ ይሰርሕ ኣሎ፤ ዋላ ሓንቲ ኣይጠፍእን።",
+                "Internet is back. Working on kimem.app again." to "ኢንተርነት ተመሊሱ። ደጊም ኣብ kimem.app ይሰርሕ ኣሎ።",
+                "No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot." to "ኢንተርነት የለን። ነቲ ቀንዲ ታብሌት ቤት መግቢ ንደልዮ ኣለና… ዋይፋይ እንተጠፊኡ ኣብዚ ጠውቑ እሞ ሆትስፖት እቲ ቀንዲ ተጸንበሩ።",
                 "This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot." to "እዚ መሳርሒ ኣብ ዋይፋይ የለን። ኣብዚ ጠውቑ፡ ድሕሪኡ ምስ ዋይፋይ ቤት መግቢ ወይ ሆትስፖት እቲ ቀንዲ ተራኸቡ።",
                 "Can't reach the Main. Looking for it on this Wi-Fi… Tap to find it or scan its QR code." to "ነቲ ቀንዲ ክንረኽቦ ኣይከኣልናን። ኣብዚ ዋይፋይ ንደልዮ ኣለና… ንምርካቡ ወይ QR ኮዱ ንምንባብ ጠውቑ።",
                 "The Main isn't answering. Searching for it… If the Wi-Fi is down, join the Main's hotspot. Tap to change." to "እቲ ቀንዲ መልሲ ኣይህብን። ንደልዮ ኣለና… ዋይፋይ እንተጠፊኡ ምስ ሆትስፖት እቲ ቀንዲ ተራኸቡ። ንምቕያር ጠውቑ።",
