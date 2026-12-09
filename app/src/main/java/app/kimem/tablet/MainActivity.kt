@@ -357,6 +357,7 @@ class MainActivity : Activity() {
     private val netChanged = Runnable {
         if (isDestroyed) return@Runnable
         if (mode == "join") Net.pagesOnWifi(origin != null && origin != BuildConfig.CLOUD)
+        apart = false
         discovery.restart()
         if (current.startsWith(START_ORIGIN)) sendWifi()
         if (lost || pageFailed) showBar()
@@ -402,6 +403,7 @@ class MainActivity : Activity() {
     private fun healthResult(ok: Boolean) {
         if (ok) {
             misses = 0
+            apart = false
             if (lost) {
                 lost = false
                 discovery.look(false)
@@ -424,6 +426,8 @@ class MainActivity : Activity() {
     }
 
     private var pageFailed = false
+    /** Discovery heard the Main on this Wi-Fi but could never reach it (the router keeps devices apart). */
+    private var apart = false
     /** The Main has no Wi-Fi and no hotspot: nobody can reach it. */
     private var noLan = false
 
@@ -433,6 +437,11 @@ class MainActivity : Activity() {
         main.post {
             if (isDestroyed) return@post
             if (current.startsWith(START_ORIGIN)) web.evaluateJavascript(js, null)
+            // The Main is on this Wi-Fi but the router won't pass traffic between devices: say so.
+            if (e.optString("t") == "blocked") {
+                apart = true
+                if (lost) showBar()
+            }
             if (lost && mode == "join" && e.optString("t") == "found") {
                 val id = prefs.getString("mainId", "") ?: ""
                 val hubs = e.optJSONArray("hubs") ?: return@post
@@ -470,6 +479,7 @@ class MainActivity : Activity() {
         val (text, fg, bg) = when {
             n != null && !lost -> Triple(s(n.first), INK, ACCENT_SOFT)
             lost && mode == "main" -> Triple(s("Kimem on this device is starting again…"), INK, WARN_SOFT)
+            lost && mode == "join" && apart && !offWifi() -> Triple(s("This Wi-Fi keeps devices apart, so the Main can't be reached on it. Tap here and join the Main's hotspot."), BAD, BAD_SOFT)
             lost && mode == "join" && origin == BuildConfig.CLOUD && !offWifi() -> Triple(s("No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot."), BAD, BAD_SOFT)
             lost && offWifi() -> Triple(s("This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot."), BAD, BAD_SOFT)
             lost -> Triple(s("Can't reach the Main. Looking for it on this Wi-Fi… Tap to find it or scan its QR code."), BAD, BAD_SOFT)
@@ -493,7 +503,7 @@ class MainActivity : Activity() {
 
     private fun barTapped() {
         when {
-            lost && mode == "join" && offWifi() -> openWifi()
+            lost && mode == "join" && (offWifi() || apart) -> openWifi()
             lost && mode == "join" -> openStart(resume = true, go = "join")
             noLan && mode == "main" -> openHotspot()
             updateReady && !lost -> installApk()
@@ -589,6 +599,13 @@ class MainActivity : Activity() {
         }
 
         /** Opens the camera to scan the QR code on the Main's screen; the answer comes back as "scanned". */
+        /** "Join the Main's hotspot": Android's Wi-Fi list, the search goes on underneath. */
+        @android.webkit.JavascriptInterface
+        fun wifiList() {
+            if (!ok()) return
+            main.post { openWifi() }
+        }
+
         @android.webkit.JavascriptInterface
         fun scan() {
             if (!ok()) return
@@ -933,6 +950,7 @@ class MainActivity : Activity() {
 
         private val BAR = mapOf(
             "am" to mapOf(
+                "This Wi-Fi keeps devices apart, so the Main can't be reached on it. Tap here and join the Main's hotspot." to "ይህ ዋይፋይ መሣሪያዎችን ያለያያል፤ በእሱ ዋናውን ማግኘት አይቻልም። እዚህ ይንኩና የዋናውን ሆትስፖት ይቀላቀሉ።",
                 "No internet. Working on the restaurant's Main tablet now; nothing is lost." to "ኢንተርኔት የለም። አሁን በምግብ ቤቱ ዋና ታብሌት ላይ እየሠራ ነው፤ ምንም አይጠፋም።",
                 "Internet is back. Working on kimem.app again." to "ኢንተርኔት ተመልሷል። እንደገና በ kimem.app ላይ እየሠራ ነው።",
                 "No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot." to "ኢንተርኔት የለም። የምግብ ቤቱን ዋና ታብሌት እየፈለግን ነው… ዋይፋዩ ከጠፋ እዚህ ይንኩና የዋናውን ሆትስፖት ይቀላቀሉ።",
@@ -944,6 +962,7 @@ class MainActivity : Activity() {
                 "A Kimem update is ready. Tap to install." to "አዲስ የቅመም ማሻሻያ ዝግጁ ነው። ለመጫን ይንኩ።",
             ),
             "om" to mapOf(
+                "This Wi-Fi keeps devices apart, so the Main can't be reached on it. Tap here and join the Main's hotspot." to "Wi-Fi'n kun meeshaalee wal irraa fageessa; isaan Isa Ijoo argachuun hin danda'amu. As tuqiitii hotspot Isa Ijoo seenaa.",
                 "No internet. Working on the restaurant's Main tablet now; nothing is lost." to "Interneetiin hin jiru. Amma taabileetii Ijoo mana nyaataa irratti hojjechaa jira; homtuu hin badu.",
                 "Internet is back. Working on kimem.app again." to "Interneetiin deebi'eera. Ammas kimem.app irratti hojjechaa jira.",
                 "No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot." to "Interneetiin hin jiru. Taabileetii Ijoo mana nyaataa barbaadaa jirra… Wi-Fi'n yoo dhaame, as tuqiitii hotspot Isa Ijoo seenaa.",
@@ -955,6 +974,7 @@ class MainActivity : Activity() {
                 "A Kimem update is ready. Tap to install." to "Fooyya'iinsi Kimem qophaa'eera. Fe'uuf tuqi.",
             ),
             "ti" to mapOf(
+                "This Wi-Fi keeps devices apart, so the Main can't be reached on it. Tap here and join the Main's hotspot." to "እዚ ዋይፋይ መሳርሒታት ይፈላልዮም፤ ብእኡ ነቲ ቀንዲ ምርካብ ኣይከኣልን። ኣብዚ ጠውቑ እሞ ሆትስፖት እቲ ቀንዲ ተጸንበሩ።",
                 "No internet. Working on the restaurant's Main tablet now; nothing is lost." to "ኢንተርነት የለን። ሕጂ ኣብቲ ቀንዲ ታብሌት ቤት መግቢ ይሰርሕ ኣሎ፤ ዋላ ሓንቲ ኣይጠፍእን።",
                 "Internet is back. Working on kimem.app again." to "ኢንተርነት ተመሊሱ። ደጊም ኣብ kimem.app ይሰርሕ ኣሎ።",
                 "No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot." to "ኢንተርነት የለን። ነቲ ቀንዲ ታብሌት ቤት መግቢ ንደልዮ ኣለና… ዋይፋይ እንተጠፊኡ ኣብዚ ጠውቑ እሞ ሆትስፖት እቲ ቀንዲ ተጸንበሩ።",

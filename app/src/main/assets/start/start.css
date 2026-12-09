@@ -60,3 +60,9 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-col
 
 .scan { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; }
 .scan svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+
+/* The Main is on this Wi-Fi but the router keeps devices apart. */
+.apart { margin-top: 12px; padding: 14px 16px; border-radius: 12px; background: #fbf0dc; color: var(--ink); font-size: 14px; }
+.apart b { display: block; font-weight: 600; }
+.apart p { margin: 4px 0 0; color: var(--ink-2); }
+.apart .btn { margin-top: 12px; }

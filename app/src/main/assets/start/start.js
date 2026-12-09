@@ -5,6 +5,10 @@
 
 const T = {
   am: {
+    "{name} is on this Wi-Fi, but can't be reached": "{name} በዚህ ዋይፋይ ላይ አለ፤ ግን ማግኘት አልተቻለም",
+    "The Main is on this Wi-Fi, but can't be reached": "ዋናው በዚህ ዋይፋይ ላይ አለ፤ ግን ማግኘት አልተቻለም",
+    "This Wi-Fi keeps devices apart, so they can't connect to each other. Turn on the hotspot on the Main, then join it from this device.": "ይህ ዋይፋይ መሣሪያዎችን ያለያያል፤ እርስ በርስ መገናኘት አይችሉም። በዋናው ላይ ሆትስፖቱን ያብሩ፣ ከዚያ ከዚህ መሣሪያ ይቀላቀሉት።",
+    "Join the Main's hotspot": "የዋናውን ሆትስፖት ይቀላቀሉ",
     Privacy: "ግላዊነት",
     Terms: "ውሎች",
     "This device is the Main. If you pick something else, Kimem stops running here and the other devices lose it until you make it the Main again.": "ይህ መሣሪያ ዋናው ነው። ሌላ ከመረጡ ቅመም እዚህ መሥራቱን ያቆማል፤ እንደገና ዋና እስኪያደርጉት ድረስ ሌሎቹ መሣሪያዎች አያገኙትም።",
@@ -39,6 +43,10 @@ const T = {
     "this device's Kimem": "የዚህ መሣሪያ ቅመም",
   },
   om: {
+    "{name} is on this Wi-Fi, but can't be reached": "{name} Wi-Fi kana irra jira, garuu argachuun hin danda'amne",
+    "The Main is on this Wi-Fi, but can't be reached": "Isa Ijoon Wi-Fi kana irra jira, garuu argachuun hin danda'amne",
+    "This Wi-Fi keeps devices apart, so they can't connect to each other. Turn on the hotspot on the Main, then join it from this device.": "Wi-Fi'n kun meeshaalee wal irraa fageessa; wal qunnamuu hin danda'an. Isa Ijoo irratti hotspot banaa, achiis meeshaa kana irraa seenaa.",
+    "Join the Main's hotspot": "Hotspot Isa Ijoo seeni",
     Privacy: "Dhuunfaa",
     Terms: "Haalawwan",
     "This device is the Main. If you pick something else, Kimem stops running here and the other devices lose it until you make it the Main again.": "Meeshaan kun Isa Ijoo dha. Yoo waan biraa filattan, Kimem asitti hojjechuu dhaabata; hanga deebitanii Isa Ijoo gootanitti meeshaaleen biroo hin argatan.",
@@ -73,6 +81,10 @@ const T = {
     "this device's Kimem": "Kimem meeshaa kanaa",
   },
   ti: {
+    "{name} is on this Wi-Fi, but can't be reached": "{name} ኣብዚ ዋይፋይ ኣሎ፤ ግን ክርከብ ኣይከኣለን",
+    "The Main is on this Wi-Fi, but can't be reached": "እቲ ቀንዲ ኣብዚ ዋይፋይ ኣሎ፤ ግን ክርከብ ኣይከኣለን",
+    "This Wi-Fi keeps devices apart, so they can't connect to each other. Turn on the hotspot on the Main, then join it from this device.": "እዚ ዋይፋይ መሳርሒታት ይፈላልዮም፤ ንሓድሕዶም ክራኸቡ ኣይክእሉን። ኣብቲ ቀንዲ ሆትስፖት ኣወልዑ፣ ድሕሪኡ ካብዚ መሳርሒ ተጸንበርዎ።",
+    "Join the Main's hotspot": "ሆትስፖት እቲ ቀንዲ ተጸንበሩ",
     Privacy: "ብሕትውና",
     Terms: "ውዕላት",
     "This device is the Main. If you pick something else, Kimem stops running here and the other devices lose it until you make it the Main again.": "እዚ መሳርሒ እቲ ቀንዲ እዩ። ካልእ እንተመሪጽኩም ቅመም ኣብዚ ምስራሕ የቋርጽ፤ ክሳብ ደጊምኩም ቀንዲ እትገብርዎ ካልኦት መሳርሒታት ኣይረኽብዎን።",
@@ -227,7 +239,13 @@ window.__shell = (raw) => {
   }
   if (e.t === "found") {
     found = e.hubs || [];
+    if (found.length) $("apart").hidden = true;
     renderFound();
+  } else if (e.t === "blocked") {
+    // The Main called out on this Wi-Fi but never answered: the router keeps devices apart.
+    if (found.length) return;
+    $("apart-title").textContent = e.name ? t("{name} is on this Wi-Fi, but can't be reached", { name: e.name }) : t("The Main is on this Wi-Fi, but can't be reached");
+    $("apart").hidden = false;
   } else if (e.t === "wifi") {
     info.wifi = e.name || "";
     wifi();
@@ -250,6 +268,11 @@ window.__shell = (raw) => {
       e.why === "unreachable"
         ? t("The Main isn't answering. Check it's switched on and on the same Wi-Fi, then try again.")
         : t("No Kimem at that address. Check the numbers on the Main's screen.");
+    // Typed the right address and still nothing: most often the Wi-Fi keeps devices apart.
+    if (e.why === "unreachable") {
+      $("apart-title").textContent = t("The Main is on this Wi-Fi, but can't be reached");
+      $("apart").hidden = false;
+    }
   }
 };
 
@@ -259,6 +282,7 @@ $("scan").onclick = () => {
   $("join-err").hidden = true;
   native?.scan?.();
 };
+$("apart-wifi").onclick = () => native?.wifiList?.();
 $("go-cloud").onclick = () => native?.useCloud();
 $("main-go").onclick = () => native?.makeMain();
 $("resume-btn").onclick = () => native?.resume();

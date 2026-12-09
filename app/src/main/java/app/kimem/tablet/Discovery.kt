@@ -101,7 +101,8 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
                     val key = "$host:$port"
                     if (System.currentTimeMillis() - (heard[key] ?: 0) < 60_000) continue
                     heard[key] = System.currentTimeMillis()
-                    pool.submit { check(host, port) }
+                    val name = j.optString("name").takeIf { it.isNotBlank() && it != "null" }
+                    pool.submit { checkHeard(host, port, name) }
                 }
             }
         }.apply { isDaemon = true; start() }
@@ -116,17 +117,42 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
             if (discovery == null) return
             look(false)
             found.clear()
+            blocked.clear()
             look(true)
         }
     }
 
+    /**
+     * A Main announced itself (its call, or its name on the Wi-Fi), so it's there: if it still doesn't
+     * answer after two more tries, the Wi-Fi is passing its "hello" but not the traffic between devices
+     * (some routers keep devices apart: "client isolation"). Seen on a home router in Dec 2026, where
+     * the search spun forever. The start page then says so and points at the Main's hotspot.
+     */
+    private fun checkHeard(host: String, port: Int, name: String?) {
+        repeat(3) { i ->
+            if (check(host, port)) {
+                blocked.remove(host)
+                return
+            }
+            if (synchronized(this) { discovery == null }) return
+            if (i < 2) Thread.sleep(3000)
+        }
+        // Not on the list under another address (IPv4 and IPv6 of the same Main): then it's blocked.
+        if (found.values.any { it.optString("name") == name && name != null }) return
+        blocked[host] = name ?: ""
+        emit(JSONObject().put("t", "blocked").put("name", name ?: ""))
+    }
+
+    private val blocked = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     /** Kimem answers at this address: it goes on the list. */
-    private fun check(host: String, port: Int) {
-        val st = status(host, port) ?: return
+    private fun check(host: String, port: Int): Boolean {
+        val st = status(host, port) ?: return false
         val id = idOf(st)
         val dial = Net.withZone(host)
         found[id] = JSONObject().put("id", id).put("name", nameOf(st).ifBlank { "Kimem" }).put("host", dial).put("port", port)
         send()
+        return true
     }
 
     @Suppress("DEPRECATION")
@@ -265,7 +291,8 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
                 // offers a dead address and tapping it says "No Kimem at that address". (The announce can
                 // be stale for a moment while the Main's Wi-Fi wakes up.) Android also lists the same
                 // Main over IPv4 and IPv6; whichever answers is the one kept.
-                if (id != null && host != null) pool.submit { check(host, info.port) }
+                val name = info.attributes["name"]?.toString(Charsets.UTF_8)
+                if (id != null && host != null) pool.submit { checkHeard(host, info.port, name) }
                 done()
             }
         })
