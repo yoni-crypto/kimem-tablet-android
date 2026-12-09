@@ -22,6 +22,7 @@ import android.os.PowerManager
 class KeepAliveService : Service() {
     private var wake: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var wifiAwake: WifiManager.WifiLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -35,6 +36,15 @@ class KeepAliveService : Service() {
         if (wake == null) {
             wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kimem:running").apply { setReferenceCounted(false); acquire() }
+        }
+        if (wifiAwake == null) {
+            // The low-latency lock below only holds while the screen is on. With the screen off the
+            // Wi-Fi dozes: the chip still answers "who's here" (the others "find" the Main) but Kimem's
+            // own traffic doesn't get through, so nobody could list or use the Main until someone
+            // touched it (seen on the A32 before 1.44). This one keeps the Wi-Fi fully on, screen off too.
+            @Suppress("DEPRECATION")
+            wifiAwake = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+                .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "kimem:wifi-awake").apply { setReferenceCounted(false); acquire() }
         }
         if (wifiLock == null) {
             @Suppress("DEPRECATION")
@@ -94,6 +104,7 @@ class KeepAliveService : Service() {
         handler.removeCallbacksAndMessages(null)
         wake?.release()
         wifiLock?.release()
+        wifiAwake?.release()
         super.onDestroy()
     }
 

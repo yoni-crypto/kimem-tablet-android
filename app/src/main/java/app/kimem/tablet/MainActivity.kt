@@ -221,6 +221,20 @@ class MainActivity : Activity() {
         open(to + path)
     }
 
+    /**
+     * A Main must keep answering with its screen off. Android's battery saver may still put it to sleep
+     * unless Kimem is allowed to run in the background: Android asks once ("Let app always run in
+     * background?"), never again after a yes.
+     */
+    @android.annotation.SuppressLint("BatteryLife")
+    private fun alwaysOn() {
+        val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
+        if (pm.isIgnoringBatteryOptimizations(packageName)) return
+        runCatching {
+            startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName")))
+        }
+    }
+
     private fun openMain() {
         if (!LocalServer.available(this)) return openStart()
         origin = LocalServer.ORIGIN
@@ -228,6 +242,7 @@ class MainActivity : Activity() {
         keepAwake(true)
         LocalServer.start(this)
         KeepAliveService.start(this)
+        alwaysOn()
         showStarting()
         Thread {
             while (!isDestroyed && !LocalServer.answers()) Thread.sleep(500)
