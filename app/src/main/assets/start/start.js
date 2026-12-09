@@ -5,6 +5,8 @@
 
 const T = {
   am: {
+    Privacy: "ግላዊነት",
+    Terms: "ውሎች",
     "This device is the Main. If you pick something else, Kimem stops running here and the other devices lose it until you make it the Main again.": "ይህ መሣሪያ ዋናው ነው። ሌላ ከመረጡ ቅመም እዚህ መሥራቱን ያቆማል፤ እንደገና ዋና እስኪያደርጉት ድረስ ሌሎቹ መሣሪያዎች አያገኙትም።",
     "How will this device work?": "ይህ መሣሪያ እንዴት ይሥራ?",
     "Pick once. You can change it later from this screen.": "አንዴ ይምረጡ። በኋላ ከዚህ ገጽ መቀየር ይቻላል።",
@@ -37,6 +39,8 @@ const T = {
     "this device's Kimem": "የዚህ መሣሪያ ቅመም",
   },
   om: {
+    Privacy: "Dhuunfaa",
+    Terms: "Haalawwan",
     "This device is the Main. If you pick something else, Kimem stops running here and the other devices lose it until you make it the Main again.": "Meeshaan kun Isa Ijoo dha. Yoo waan biraa filattan, Kimem asitti hojjechuu dhaabata; hanga deebitanii Isa Ijoo gootanitti meeshaaleen biroo hin argatan.",
     "How will this device work?": "Meeshaan kun akkamitti hojjeta?",
     "Pick once. You can change it later from this screen.": "Al tokko filadhaa. Booda fuula kana irraa jijjiiruun ni danda'ama.",
@@ -69,6 +73,8 @@ const T = {
     "this device's Kimem": "Kimem meeshaa kanaa",
   },
   ti: {
+    Privacy: "ብሕትውና",
+    Terms: "ውዕላት",
     "This device is the Main. If you pick something else, Kimem stops running here and the other devices lose it until you make it the Main again.": "እዚ መሳርሒ እቲ ቀንዲ እዩ። ካልእ እንተመሪጽኩም ቅመም ኣብዚ ምስራሕ የቋርጽ፤ ክሳብ ደጊምኩም ቀንዲ እትገብርዎ ካልኦት መሳርሒታት ኣይረኽብዎን።",
     "How will this device work?": "እዚ መሳርሒ ብኸመይ ይሰርሕ?",
     "Pick once. You can change it later from this screen.": "ሓንሳብ ምረጹ። ደሓር ካብዚ ገጽ ክቕየር ይኽእል።",
@@ -126,6 +132,7 @@ function paint() {
     ...LANGS.map(([code, name]) => {
       const b = document.createElement("button");
       b.textContent = name;
+      b.lang = code;
       b.setAttribute("aria-pressed", String(code === lang));
       b.onclick = () => {
         lang = code;

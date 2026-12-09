@@ -3,19 +3,24 @@
 @font-face { font-family: "Noto Ethiopic"; src: url(noto-ethiopic.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
 :root {
   --bg: #fafaf8; --surface: #fff; --surface-2: #f4f3f0; --ink: #181816; --ink-2: #3b3a36; --muted: #6f6d67;
-  --line: #e7e5e0; --line-strong: #d6d3cc; --accent: #1f6f54; --accent-soft: #e5f1ec; --bad: #c03a1e; --bad-soft: #fbe7e1;
+  --faint: #9c9a93; --line: #e7e5e0; --line-strong: #d6d3cc; --accent: #1f6f54; --accent-soft: #e5f1ec; --bad: #c03a1e; --bad-soft: #fbe7e1;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; background: var(--bg); color: var(--ink); }
-body { font: 15px/1.45 Geist, "Noto Ethiopic", ui-sans-serif, system-ui, sans-serif; -webkit-font-smoothing: antialiased; min-height: 100vh; }
+html, body { margin: 0; background: #fff; color: var(--ink); }
+body { font: 15px/1.45 Geist, "Noto Ethiopic", ui-sans-serif, system-ui, sans-serif; -webkit-font-smoothing: antialiased; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
 button, input { font: inherit; color: inherit; }
-.top { display: flex; align-items: center; justify-content: space-between; height: 60px; padding: 0 20px; }
-.logo { display: inline-flex; align-items: flex-end; gap: 4px; font-size: 19px; letter-spacing: -0.03em; }
-.logo img { display: block; }
-.langs { display: flex; gap: 2px; }
-.langs button { border: 0; background: none; padding: 6px 8px; border-radius: 8px; font-size: 13px; color: var(--muted); }
-.langs button[aria-pressed="true"] { background: var(--surface-2); color: var(--ink); font-weight: 600; }
-main { max-width: 480px; margin: 0 auto; padding: 8px 16px 48px; }
+.top { display: flex; align-items: center; height: 64px; padding: 0 20px; }
+.logo { display: inline-flex; align-items: flex-end; gap: 3px; color: #14130f; }
+.logo img { display: block; width: 26px; height: auto; }
+.logo .word { display: block; height: 19px; width: auto; margin-bottom: 2px; fill: currentColor; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+main { flex: 1; width: 100%; max-width: 480px; margin: 0 auto; padding: 8px 16px 48px; }
+.foot { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 16px; padding: 0 20px 24px; font-size: 13px; color: var(--faint); }
+.foot > span, .foot a { padding: 8px 0; }
+.foot a { color: inherit; text-decoration: none; }
+.foot .langs { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 12px; padding: 0; }
+.langs button { border: 0; background: none; padding: 8px 0; font-size: 13px; color: var(--faint); }
+.langs button[aria-pressed="true"] { color: var(--ink); font-weight: 500; }
 h1 { font-size: 22px; line-height: 1.25; letter-spacing: -0.02em; margin: 8px 0 4px; font-weight: 600; }
 .sub { color: var(--muted); margin: 0 0 16px; font-size: 14px; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
