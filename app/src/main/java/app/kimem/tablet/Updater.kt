@@ -54,6 +54,9 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
             if (System.currentTimeMillis() - prefs.getLong("checkedAt", 0) < 6 * 3_600_000L) return
             if (!mayDownload()) return
             prefs.edit().putLong("checkedAt", System.currentTimeMillis()).apply()
+            // The pages may hold the app on a Wi-Fi without internet (the Main's hotspot): updates go over
+            // whatever really reaches kimem.app.
+            val http = Net.internet()?.let { n -> this.http.newBuilder().socketFactory(n.socketFactory).build() } ?: this.http
             val m = http.newCall(Request.Builder().url("${BuildConfig.CLOUD}/api/tablet/release?kind=apk").build()).execute().use { r ->
                 if (r.code != 200) return
                 JSONObject(r.body?.string() ?: return)

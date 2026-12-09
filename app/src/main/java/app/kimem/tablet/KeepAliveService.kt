@@ -53,7 +53,13 @@ class KeepAliveService : Service() {
                 .createWifiLock(mode, "kimem:wifi").apply { setReferenceCounted(false); acquire() }
         }
         // Android may stop the app and start this service again by itself: Kimem on this tablet with it.
-        if (LocalServer.chosen(this)) LocalServer.start(this)
+        if (LocalServer.chosen(this)) {
+            LocalServer.start(this)
+            announce()
+        } else {
+            // Not the Main any more (Android restarted the service after a switch): nothing to keep.
+            stopSelf()
+        }
         return START_STICKY
     }
 
@@ -100,7 +106,45 @@ class KeepAliveService : Service() {
         return WORDS[lang]?.get(en) ?: en
     }
 
+    private var beacon: Discovery? = null
+    @Volatile private var announcing: Thread? = null
+
+    /**
+     * Once Kimem here is paired, the other devices find it on the Wi-Fi by its box id and name: "Kimem
+     * is here" every 2 s on every network (its hotspot too), and its name announced again whenever its
+     * addresses change. Here rather than in the screen: before 1.47 closing the screen stopped both, a
+     * second screen started a second copy, and a device switched away from Main kept announcing a Main
+     * that no longer answered (the others then said "this Wi-Fi keeps devices apart").
+     */
+    private fun announce() {
+        if (announcing?.isAlive == true) return
+        val d = beacon ?: Discovery(this) {}.also { beacon = it }
+        announcing = Thread {
+            try {
+                var called = false
+                var seen = ""
+                var tries = 0
+                while (!Thread.currentThread().isInterrupted && LocalServer.chosen(this)) {
+                    val s = MainActivity.get("${LocalServer.ORIGIN}/api/box/local/status", 3000)?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
+                    // Paired, and its names known (a Main still starting says null; a minute at most).
+                    if (s != null && s.optBoolean("paired") && (Discovery.nameOf(s).isNotBlank() || ++tries >= 12)) {
+                        val id = Discovery.idOf(s)
+                        val name = Discovery.nameOf(s).ifBlank { "Kimem" }
+                        if (!called) { d.startCalling(id, name, LocalServer.PORT); called = true }
+                        val now = Discovery.localAddresses().sorted().joinToString()
+                        if (now != seen) { seen = now; d.announce(id, name, LocalServer.PORT) }
+                        Thread.sleep(20_000)
+                    } else Thread.sleep(5000)
+                }
+            } catch (_: InterruptedException) {}
+        }.apply { isDaemon = true; start() }
+    }
+
     override fun onDestroy() {
+        announcing?.interrupt()
+        announcing = null
+        beacon?.stop()
+        beacon = null
         handler.removeCallbacksAndMessages(null)
         wake?.release()
         wifiLock?.release()
@@ -135,6 +179,11 @@ class KeepAliveService : Service() {
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, KeepAliveService::class.java))
+        }
+
+        /** This device stopped being the Main: no notification, no locks, no announcing. */
+        fun stop(context: Context) {
+            runCatching { context.stopService(Intent(context, KeepAliveService::class.java)) }
         }
     }
 }

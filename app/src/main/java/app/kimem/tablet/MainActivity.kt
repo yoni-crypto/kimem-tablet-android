@@ -160,7 +160,9 @@ class MainActivity : Activity() {
 
     private fun openStart(resume: Boolean = false, go: String = "") {
         stopHealth()
+        hideStarting()
         origin = null
+        pageFailed = false
         hideBar()
         discovery.look(false)
         // The start page asks Shell.info() for "Back to …" when Kimem was already running.
@@ -171,6 +173,9 @@ class MainActivity : Activity() {
 
     private fun openJoin() {
         val m = mainOrigin() ?: return openStart()
+        // A fresh start: the search that found it stops, the old "can't reach" bar goes.
+        discovery.look(false)
+        pageFailed = false
         // The Main only as the backup (kimem.app runs the restaurant): these pages come from kimem.app
         // until the Main takes over. The health check moves between the two (joinTarget).
         origin = if (prefs.getBoolean("mainActive", true)) m else BuildConfig.CLOUD
@@ -178,6 +183,20 @@ class MainActivity : Activity() {
         keepAwake(tablet())
         open("$origin/app")
         startHealth()
+        hideBar()
+    }
+
+    /**
+     * The Main came back at a new address (its Wi-Fi gave it another one, or it moved to its hotspot):
+     * the staff stay signed in. Cookies belong to an address, so before 1.47 everyone on that device had
+     * to sign in again.
+     */
+    private fun carryCookies(from: String, to: String) {
+        if (from == to) return
+        val cm = CookieManager.getInstance()
+        val all = cm.getCookie(from) ?: return
+        for (c in all.split(";").map { it.trim() }.filter { it.contains('=') }) cm.setCookie(to, "$c; Path=/; Max-Age=31536000")
+        cm.flush()
     }
 
     private fun mainOrigin(): String? = prefs.getString("mainHost", null)?.let { Net.base(it, prefs.getInt("mainPort", LocalServer.PORT)) }
@@ -241,19 +260,46 @@ class MainActivity : Activity() {
         Net.pagesOnWifi(false)
         keepAwake(true)
         LocalServer.start(this)
+        // Also calls out "Kimem is here" on the Wi-Fi once Kimem is paired (KeepAliveService.announce).
         KeepAliveService.start(this)
         alwaysOn()
         showStarting()
+        val opening = ++mainOpens
         Thread {
-            while (!isDestroyed && !LocalServer.answers()) Thread.sleep(500)
+            // Normally seconds (the first start unpacks Kimem: up to a minute or so). Past 90 s the page is
+            // opened anyway: it fails, and the bar says "starting again" while the health check waits.
+            val until = System.currentTimeMillis() + 90_000
+            while (!isDestroyed && !LocalServer.answers() && System.currentTimeMillis() < until) Thread.sleep(500)
             main.post {
-                if (isDestroyed || mode != "main") return@post
+                // Left for the start page (Back) or opened again meanwhile: nothing to do here.
+                if (isDestroyed || mode != "main" || opening != mainOpens || origin != LocalServer.ORIGIN) return@post
                 hideStarting()
                 open("${LocalServer.ORIGIN}/${if (intent?.getBooleanExtra(KeepAliveService.OPEN_BOX, false) == true) "box" else "app"}")
                 startHealth()
-                announce()
             }
         }.start()
+    }
+    private var mainOpens = 0
+
+    /**
+     * Leaving the Main stops Kimem here and every other device loses it: asked first, in plain words.
+     * (On 9 Dec the A32, the restaurant's Main, was switched to Join by one tap on its own name.)
+     */
+    private fun confirmLeaveMain(go: () -> Unit, cancel: () -> Unit = {}) {
+        if (mode != "main") return go()
+        android.app.AlertDialog.Builder(this)
+            .setTitle(s("Stop the Main on this device?"))
+            .setMessage(s("The other phones and tablets work through this device. If you change it, they stop working until a device is made the Main again."))
+            .setPositiveButton(s("Keep it the Main")) { _, _ -> cancel() }
+            .setNegativeButton(s("Stop the Main")) { _, _ -> go() }
+            .setOnCancelListener { cancel() }
+            .show()
+    }
+
+    /** No longer the Main: Kimem here, its notification and its call on the Wi-Fi all stop. */
+    private fun leaveMain() {
+        LocalServer.stop()
+        KeepAliveService.stop(this)
     }
 
     private fun openCloud() {
@@ -279,34 +325,6 @@ class MainActivity : Activity() {
 
     /** The last of Kimem's pages that loaded, to go back to when the Main answers again. */
     private var lastGood: String? = null
-
-    /** Once Kimem here is paired, the other devices can find it on the Wi-Fi by its box id and name. */
-    private fun announce() {
-        Thread {
-            for (i in 0 until 600) {
-                if (isDestroyed || mode != "main") return@Thread
-                val s = get("${LocalServer.ORIGIN}/api/box/local/status", 3000)?.let { runCatching { JSONObject(it) }.getOrNull() }
-                // Paired, and its names known (a Main still starting says null; a minute at most).
-                if (s != null && s.optBoolean("paired") && (Discovery.nameOf(s).isNotBlank() || i >= 12)) {
-                    // "Kimem is here" every 2 s on every network, the hotspot included (Discovery).
-                    discovery.startCalling(Discovery.idOf(s), Discovery.nameOf(s).ifBlank { "Kimem" }, LocalServer.PORT)
-                    // Announced again whenever this device's addresses change (it turned on its hotspot,
-                    // moved to another Wi-Fi): an announcement lives on the network it was made on.
-                    var seen = ""
-                    while (!isDestroyed && mode == "main") {
-                        val now = Discovery.localAddresses().sorted().joinToString()
-                        if (now != seen) {
-                            seen = now
-                            discovery.announce(Discovery.idOf(s), Discovery.nameOf(s).ifBlank { "Kimem" }, LocalServer.PORT)
-                        }
-                        Thread.sleep(20_000)
-                    }
-                    return@Thread
-                }
-                Thread.sleep(5000)
-            }
-        }.start()
-    }
 
     // ------------------------------------------------------------------------------------------------
     // Is the Main there?
@@ -452,6 +470,9 @@ class MainActivity : Activity() {
                     val name = prefs.getString("mainName", "") ?: ""
                     val same = (id.isNotEmpty() && h.optString("id") == id) || (name.isNotEmpty() && h.optString("name") == name)
                     if (same && h.optString("host") != prefs.getString("mainHost", "")) {
+                        val old = mainOrigin()
+                        val new = Net.base(h.getString("host"), h.optInt("port", LocalServer.PORT))
+                        if (old != null) carryCookies(old, new)
                         prefs.edit().putString("mainHost", h.getString("host")).putInt("mainPort", h.optInt("port", LocalServer.PORT))
                             .putString("mainId", h.optString("id").ifBlank { id }).apply()
                         openJoin()
@@ -586,16 +607,17 @@ class MainActivity : Activity() {
                     if (st?.optBoolean("box") == true) break
                     if (attempt < 2) runCatching { Thread.sleep(700) }
                 }
-                if (st?.optBoolean("box") != true) return@Thread fail("unreachable")
-                val label = name.ifBlank { Discovery.nameOf(st) }
-                prefs.edit().putString("mode", "join").putString("mainHost", host).putInt("mainPort", port)
-                    .putBoolean("mainActive", st.optString("mode", "active") == "active")
-                    .putString("mainId", id.ifBlank { Discovery.idOf(st) }).putString("mainName", label).apply()
+                val found = st?.takeIf { it.optBoolean("box") } ?: return@Thread fail("unreachable")
+                val label = name.ifBlank { Discovery.nameOf(found) }
                 main.post {
-                    discovery.look(false)
-                    LocalServer.stop()
-                    discovery.stopCalling()
-                    openJoin()
+                    confirmLeaveMain({
+                        prefs.edit().putString("mode", "join").putString("mainHost", host).putInt("mainPort", port)
+                            .putBoolean("mainActive", found.optString("mode", "active") == "active")
+                            .putString("mainId", id.ifBlank { Discovery.idOf(found) }).putString("mainName", label).apply()
+                        discovery.look(false)
+                        leaveMain()
+                        openJoin()
+                    }, { fail("cancel") })
                 }
             }.start()
         }
@@ -639,11 +661,12 @@ class MainActivity : Activity() {
         @android.webkit.JavascriptInterface
         fun useCloud() {
             if (!ok()) return
-            prefs.edit().putString("mode", "cloud").apply()
             main.post {
-                LocalServer.stop()
-                discovery.stopCalling()
-                openCloud()
+                confirmLeaveMain({
+                    prefs.edit().putString("mode", "cloud").apply()
+                    leaveMain()
+                    openCloud()
+                })
             }
         }
 
@@ -924,7 +947,7 @@ class MainActivity : Activity() {
         runCatching { (getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).unregisterNetworkCallback(netCallback) }
         main.removeCallbacks(netChanged)
         stopHealth()
-        discovery.stop()
+        discovery.look(false)
         web.destroy()
         super.onDestroy()
     }
@@ -952,6 +975,10 @@ class MainActivity : Activity() {
 
         private val BAR = mapOf(
             "am" to mapOf(
+                "Stop the Main on this device?" to "በዚህ መሣሪያ ላይ ያለው ዋና ይቁም?",
+                "The other phones and tablets work through this device. If you change it, they stop working until a device is made the Main again." to "ሌሎቹ ስልኮችና ታብሌቶች የሚሠሩት በዚህ መሣሪያ በኩል ነው። ከቀየሩት አንድ መሣሪያ እንደገና ዋና እስኪሆን ድረስ መሥራት ያቆማሉ።",
+                "Keep it the Main" to "ዋና ሆኖ ይቆይ",
+                "Stop the Main" to "ዋናውን አቁም",
                 "This Wi-Fi keeps devices apart, so the Main can't be reached on it. Tap here and join the Main's hotspot." to "ይህ ዋይፋይ መሣሪያዎችን ያለያያል፤ በእሱ ዋናውን ማግኘት አይቻልም። እዚህ ይንኩና የዋናውን ሆትስፖት ይቀላቀሉ።",
                 "No internet. Working on the restaurant's Main tablet now; nothing is lost." to "ኢንተርኔት የለም። አሁን በምግብ ቤቱ ዋና ታብሌት ላይ እየሠራ ነው፤ ምንም አይጠፋም።",
                 "Internet is back. Working on kimem.app again." to "ኢንተርኔት ተመልሷል። እንደገና በ kimem.app ላይ እየሠራ ነው።",
@@ -964,6 +991,10 @@ class MainActivity : Activity() {
                 "A Kimem update is ready. Tap to install." to "አዲስ የቅመም ማሻሻያ ዝግጁ ነው። ለመጫን ይንኩ።",
             ),
             "om" to mapOf(
+                "Stop the Main on this device?" to "Isa Ijoo meeshaa kana irraa dhaabuu?",
+                "The other phones and tablets work through this device. If you change it, they stop working until a device is made the Main again." to "Bilbilonni fi taabileetonni biroo meeshaa kanaan hojjetu. Yoo jijjiirtan, hanga meeshaan tokko deebi'ee Isa Ijoo ta'utti hojjechuu dhaabu.",
+                "Keep it the Main" to "Isa Ijoo haa ta'u",
+                "Stop the Main" to "Isa Ijoo dhaabi",
                 "This Wi-Fi keeps devices apart, so the Main can't be reached on it. Tap here and join the Main's hotspot." to "Wi-Fi'n kun meeshaalee wal irraa fageessa; isaan Isa Ijoo argachuun hin danda'amu. As tuqiitii hotspot Isa Ijoo seenaa.",
                 "No internet. Working on the restaurant's Main tablet now; nothing is lost." to "Interneetiin hin jiru. Amma taabileetii Ijoo mana nyaataa irratti hojjechaa jira; homtuu hin badu.",
                 "Internet is back. Working on kimem.app again." to "Interneetiin deebi'eera. Ammas kimem.app irratti hojjechaa jira.",
@@ -976,6 +1007,10 @@ class MainActivity : Activity() {
                 "A Kimem update is ready. Tap to install." to "Fooyya'iinsi Kimem qophaa'eera. Fe'uuf tuqi.",
             ),
             "ti" to mapOf(
+                "Stop the Main on this device?" to "ኣብዚ መሳርሒ ዘሎ ቀንዲ ይቋረጽ?",
+                "The other phones and tablets work through this device. If you change it, they stop working until a device is made the Main again." to "ካልኦት ተሌፎናትን ታብሌታትን ብዚ መሳርሒ እዮም ዝሰርሑ። እንተቐዪርኩምዎ፡ ሓደ መሳርሒ ደጊሙ ቀንዲ ክሳብ ዝኸውን ምስራሕ የቋርጹ።",
+                "Keep it the Main" to "ቀንዲ ይጽናሕ",
+                "Stop the Main" to "ቀንዲ ኣቋርጽ",
                 "This Wi-Fi keeps devices apart, so the Main can't be reached on it. Tap here and join the Main's hotspot." to "እዚ ዋይፋይ መሳርሒታት ይፈላልዮም፤ ብእኡ ነቲ ቀንዲ ምርካብ ኣይከኣልን። ኣብዚ ጠውቑ እሞ ሆትስፖት እቲ ቀንዲ ተጸንበሩ።",
                 "No internet. Working on the restaurant's Main tablet now; nothing is lost." to "ኢንተርነት የለን። ሕጂ ኣብቲ ቀንዲ ታብሌት ቤት መግቢ ይሰርሕ ኣሎ፤ ዋላ ሓንቲ ኣይጠፍእን።",
                 "Internet is back. Working on kimem.app again." to "ኢንተርነት ተመሊሱ። ደጊም ኣብ kimem.app ይሰርሕ ኣሎ።",

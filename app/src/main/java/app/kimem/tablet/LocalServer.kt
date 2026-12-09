@@ -44,8 +44,11 @@ object LocalServer {
     @Synchronized
     fun start(ctx: Context) {
         val app = ctx.applicationContext
-        if (!available(app) || thread?.isAlive == true) return
+        if (!available(app)) return
+        // Wanted first: a launcher thread still winding down from stop() (or waiting to retry) sees it
+        // and starts Kimem again. Before 1.47 Main → Join → Main left it stopped, the spinner forever.
         wanted = true
+        if (thread?.isAlive == true) return
         thread = Thread({ keep(app) }, "kimem-local").apply { isDaemon = true; start() }
     }
 

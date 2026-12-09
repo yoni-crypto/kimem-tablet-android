@@ -266,6 +266,8 @@ window.__shell = (raw) => {
     const btn = document.querySelector("#by-address .btn");
     btn.disabled = false;
     btn.textContent = t("Connect");
+    // "Keep it the Main" on the Main: nothing went wrong, nothing to say.
+    if (e.why === "cancel") return;
     $("join-err").hidden = false;
     $("join-err").textContent =
       e.why === "self"
