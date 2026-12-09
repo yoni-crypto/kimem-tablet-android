@@ -5,6 +5,7 @@
 
 const T = {
   am: {
+    "That address is this device. Type the Main's address, or go back and pick Make this the Main.": "ያ አድራሻ ይህ መሣሪያ ራሱ ነው። የዋናውን አድራሻ ይጻፉ፣ ወይም ወደ ኋላ ተመልሰው ይህን ዋና ያድርጉት የሚለውን ይምረጡ።",
     "{name} is on this Wi-Fi, but can't be reached": "{name} በዚህ ዋይፋይ ላይ አለ፤ ግን ማግኘት አልተቻለም",
     "The Main is on this Wi-Fi, but can't be reached": "ዋናው በዚህ ዋይፋይ ላይ አለ፤ ግን ማግኘት አልተቻለም",
     "This Wi-Fi keeps devices apart, so they can't connect to each other. Turn on the hotspot on the Main, then join it from this device.": "ይህ ዋይፋይ መሣሪያዎችን ያለያያል፤ እርስ በርስ መገናኘት አይችሉም። በዋናው ላይ ሆትስፖቱን ያብሩ፣ ከዚያ ከዚህ መሣሪያ ይቀላቀሉት።",
@@ -43,6 +44,7 @@ const T = {
     "this device's Kimem": "የዚህ መሣሪያ ቅመም",
   },
   om: {
+    "That address is this device. Type the Main's address, or go back and pick Make this the Main.": "Teessoon sun meeshaa kana mataa isaati. Teessoo Isa Ijoo barreessi, ykn duubatti deebi'iitii Kana Isa Ijoo godhi filadhu.",
     "{name} is on this Wi-Fi, but can't be reached": "{name} Wi-Fi kana irra jira, garuu argachuun hin danda'amne",
     "The Main is on this Wi-Fi, but can't be reached": "Isa Ijoon Wi-Fi kana irra jira, garuu argachuun hin danda'amne",
     "This Wi-Fi keeps devices apart, so they can't connect to each other. Turn on the hotspot on the Main, then join it from this device.": "Wi-Fi'n kun meeshaalee wal irraa fageessa; wal qunnamuu hin danda'an. Isa Ijoo irratti hotspot banaa, achiis meeshaa kana irraa seenaa.",
@@ -81,6 +83,7 @@ const T = {
     "this device's Kimem": "Kimem meeshaa kanaa",
   },
   ti: {
+    "That address is this device. Type the Main's address, or go back and pick Make this the Main.": "እቲ ኣድራሻ እዚ መሳርሒ ባዕሉ እዩ። ኣድራሻ እቲ ቀንዲ ጸሓፉ፣ ወይ ንድሕሪት ተመሊስኩም ነዚ ቀንዲ ግበሮ ዝብል ምረጹ።",
     "{name} is on this Wi-Fi, but can't be reached": "{name} ኣብዚ ዋይፋይ ኣሎ፤ ግን ክርከብ ኣይከኣለን",
     "The Main is on this Wi-Fi, but can't be reached": "እቲ ቀንዲ ኣብዚ ዋይፋይ ኣሎ፤ ግን ክርከብ ኣይከኣለን",
     "This Wi-Fi keeps devices apart, so they can't connect to each other. Turn on the hotspot on the Main, then join it from this device.": "እዚ ዋይፋይ መሳርሒታት ይፈላልዮም፤ ንሓድሕዶም ክራኸቡ ኣይክእሉን። ኣብቲ ቀንዲ ሆትስፖት ኣወልዑ፣ ድሕሪኡ ካብዚ መሳርሒ ተጸንበርዎ።",
@@ -265,7 +268,9 @@ window.__shell = (raw) => {
     btn.textContent = t("Connect");
     $("join-err").hidden = false;
     $("join-err").textContent =
-      e.why === "unreachable"
+      e.why === "self"
+        ? t("That address is this device. Type the Main's address, or go back and pick Make this the Main.")
+        : e.why === "unreachable"
         ? t("The Main isn't answering. Check it's switched on and on the same Wi-Fi, then try again.")
         : t("No Kimem at that address. Check the numbers on the Main's screen.");
     // Typed the right address and still nothing: most often the Wi-Fi keeps devices apart.

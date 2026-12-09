@@ -147,6 +147,9 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
 
     /** Kimem answers at this address: it goes on the list. */
     private fun check(host: String, port: Int): Boolean {
+        // This device's own Kimem (it hears its own call): never a Main to join. Tapping it on the Main
+        // switched the Main to Join, stopping Kimem on it, and it then looked for itself (Dec 2026).
+        if (isSelf(host)) return true
         val st = status(host, port) ?: return false
         val id = idOf(st)
         val dial = Net.withZone(host)
@@ -336,6 +339,16 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
         fun idOf(st: JSONObject) = st.optString("boxId").ifEmpty { "n-" + Integer.toHexString(nameOf(st).hashCode()) }
 
         /** This device's IPv4 addresses on Wi-Fi, Ethernet or its own hotspot (not mobile data). */
+        /** An address of this very device (any of its Wi-Fi/hotspot addresses, or loopback). */
+        fun isSelf(host: String): Boolean {
+            val h = host.substringBefore('%').removeSurrounding("[", "]")
+            if (h == "127.0.0.1" || h == "::1" || h == "localhost") return true
+            return runCatching {
+                NetworkInterface.getNetworkInterfaces().toList().flatMap { it.inetAddresses.toList() }
+                    .any { (it.hostAddress ?: "").substringBefore('%').equals(h, ignoreCase = true) }
+            }.getOrDefault(false)
+        }
+
         fun localAddresses(): List<String> = runCatching {
             NetworkInterface.getNetworkInterfaces().toList()
                 .filter { it.isUp && !it.isLoopback && !Regex("^(rmnet|ccmni|dummy|tun|p2p)").containsMatchIn(it.name) }

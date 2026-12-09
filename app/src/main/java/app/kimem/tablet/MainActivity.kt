@@ -577,6 +577,8 @@ class MainActivity : Activity() {
         fun join(host0: String, port: Int, id: String, name: String) {
             val host = host0.removeSurrounding("[", "]").replace("%25", "%")
             if (!ok() || !Net.validHost(host) || port !in 1..65535) return fail("address")
+            // This device itself: joining it would stop Kimem here and leave it looking for itself.
+            if (Discovery.isSelf(host)) return fail("self")
             Thread {
                 var st: JSONObject? = null
                 for (attempt in 0 until 3) {
