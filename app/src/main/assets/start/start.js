@@ -146,7 +146,7 @@ const T = {
     "this device's Kimem": "ቅመም ናይዚ መሳርሒ",
   },
 };
-const LANGS = [["en", "English"], ["am", "አማርኛ"], ["om", "Oromoo"], ["ti", "ትግርኛ"]];
+const LANGS = [["en", "English"], ["am", "አማርኛ"], ["om", "Afaan Oromoo"], ["ti", "ትግርኛ"]];
 
 const $ = (id) => document.getElementById(id);
 const native = window.KimemShell;

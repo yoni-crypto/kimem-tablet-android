@@ -397,6 +397,7 @@ class MainActivity : Activity() {
                         healthResult(ok)
                         // Still lost: the words follow the Wi-Fi (off it, back on it).
                         if (lost) showBar()
+                        if (waitingShown) updateWaiting()
                     }
                 }.start()
                 main.postDelayed(this, if (lost || misses > 0) 3000 else 8000)
@@ -423,6 +424,7 @@ class MainActivity : Activity() {
         if (isDestroyed) return@Runnable
         if (mode == "join") Net.pagesOnWifi(origin != null && origin != BuildConfig.CLOUD)
         apart = false
+        guessApart = false
         discovery.restart()
         if (current.startsWith(START_ORIGIN)) sendWifi()
         if (lost || pageFailed) showBar()
@@ -469,6 +471,7 @@ class MainActivity : Activity() {
         if (ok) {
             misses = 0
             apart = false
+            guessApart = false
             if (lost) {
                 lost = false
                 discovery.look(false)
@@ -491,8 +494,9 @@ class MainActivity : Activity() {
         // keeps devices apart (on 10 Dec "Zuuuu" passed the tablet's call to the Main but never the
         // Main's answer back, and blocked its announcements too, so "blocked" never came). Say so and
         // offer the Main's hotspot, instead of "Looking for it…" forever.
-        if (mode == "join" && misses >= 4 && !apart && !offWifi() && origin != BuildConfig.CLOUD && sameWifi()) {
-            apart = true
+        // Only a guess: a Main that is simply off looks the same. Said as "check it's on, else the hotspot".
+        if (mode == "join" && misses >= 4 && !apart && !guessApart && !offWifi() && origin != BuildConfig.CLOUD && sameWifi()) {
+            guessApart = true
             showBar()
         }
     }
@@ -529,6 +533,8 @@ class MainActivity : Activity() {
     }
     /** Discovery heard the Main on this Wi-Fi but could never reach it (the router keeps devices apart). */
     private var apart = false
+    /** The Main's address is on this Wi-Fi and nothing answers for ~30 s: off, or the router keeps devices apart. */
+    private var guessApart = false
     /** The Main has no Wi-Fi and no hotspot: nobody can reach it. */
     private var noLan = false
 
@@ -579,12 +585,24 @@ class MainActivity : Activity() {
     }
 
     private fun showBar() {
+        // The full "can't connect" screen already says it, with its buttons: no second red strip under it.
+        if (waitingShown) {
+            updateWaiting()
+            bar.visibility = View.GONE
+            return
+        }
+        // The start page says where the device stands itself (its Wi-Fi line, the search).
+        if (current.startsWith(START_ORIGIN) && !updateReady) {
+            bar.visibility = View.GONE
+            return
+        }
         val n = notice?.takeIf { it.second > System.currentTimeMillis() }
         val (text, fg, bg) = when {
             n != null && !lost -> Triple(s(n.first), INK, ACCENT_SOFT)
             lost && mode == "main" -> Triple(s("Kimem on this device is starting again…"), INK, WARN_SOFT)
             lost && mode == "cloud" && !offWifi() -> Triple(s("No internet. Kimem opens again by itself when it's back. Tap to try now."), BAD, BAD_SOFT)
             lost && mode == "join" && apart && !offWifi() -> Triple(s("This Wi-Fi keeps devices apart, so the Main can't be reached on it. Tap here and join the Main's hotspot."), BAD, BAD_SOFT)
+            lost && mode == "join" && guessApart && !offWifi() -> Triple(s("Can't reach the Main. Check that it's on. If it is, tap here and join the Main's hotspot."), BAD, BAD_SOFT)
             lost && mode == "join" && origin == BuildConfig.CLOUD && !offWifi() -> Triple(s("No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot."), BAD, BAD_SOFT)
             lost && offWifi() -> Triple(s("This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot."), BAD, BAD_SOFT)
             lost -> Triple(s("Can't reach the Main. Looking for it… Tap to try now."), BAD, BAD_SOFT)
@@ -608,7 +626,7 @@ class MainActivity : Activity() {
 
     private fun barTapped() {
         when {
-            lost && mode != "main" && (offWifi() || apart) -> openWifi()
+            lost && mode != "main" && (offWifi() || apart || guessApart) -> openWifi()
             // Try again now, on the spot. (Before 1.49 this opened "Find the Main", one more searching
             // screen staff didn't know how to leave.) Finding a Main at a new address is automatic.
             lost && mode != "main" -> { bar.text = s("Trying again…"); retryNow() }
@@ -647,26 +665,64 @@ class MainActivity : Activity() {
     /** The bar's words, in the language the device is set to (the pages have their own). */
     private fun s(en: String): String = BAR[barLang()]?.get(en) ?: en
 
+    /** The "can't connect" screen is up (not one of Kimem's pages). */
+    private var waitingShown = false
+
+    private fun showWaiting(view: WebView) {
+        pageFailed = true
+        waitingShown = true
+        bar.visibility = View.GONE
+        view.loadDataWithBaseURL(null, waiting(), "text/html", "utf-8", null)
+    }
+
     /**
-     * Shown instead of a page that couldn't load, until it answers again: what's going on, "Try again",
-     * and after 10 s the way to change how this device connects. Before 1.49 a bare spinner with no
-     * way out.
+     * Shown instead of a page that couldn't load, until it answers again: what's wrong in plain words,
+     * what to do about it (Wi-Fi settings, Try again, kimem.app when it can help), and always a way out
+     * to the start page. Kept current while it's up (updateWaiting). Before 1.55 a near-blank page with
+     * a red strip under it, and Back looped onto the failed page again.
      */
     private fun waiting(): String {
         val ethiopic = barLang() in listOf("am", "ti")
         val font = if (ethiopic) "'Noto Sans Ethiopic',sans-serif" else "sans-serif"
-        fun h(x: String) = android.text.TextUtils.htmlEncode(s(x))
         return "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><style>" +
             "html,body{margin:0;height:100%;background:#fafaf8;color:#181816;font:16px/1.45 $font}" +
-            "main{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center}" +
-            ".s{width:22px;height:22px;border-radius:50%;border:2px solid #d6d3cc;border-top-color:#1f6f54;animation:s .8s linear infinite}" +
-            "@keyframes s{to{transform:rotate(360deg)}}p{margin:0;max-width:320px;color:#5c5a54}" +
-            "a.b{display:inline-block;min-width:180px;padding:13px 20px;border-radius:12px;background:#181816;color:#fff;text-decoration:none;font-weight:600}" +
-            "a.l{color:#5c5a54;font-size:14px;visibility:hidden}</style><main><div class=s></div>" +
-            "<p>${h("Connecting… This page opens by itself when the connection is back.")}</p>" +
-            "<a class=b href='$RETRY'>${h("Try again")}</a>" +
-            "<a class=l id=l href='$CHOOSE'>${h("Change how this device connects")}</a></main>" +
-            "<script>setTimeout(function(){document.getElementById('l').style.visibility='visible'},10000)</script>"
+            "main{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}" +
+            ".s{width:22px;height:22px;border-radius:50%;border:2px solid #d6d3cc;border-top-color:#1f6f54;animation:s .8s linear infinite;margin-bottom:6px}" +
+            "@keyframes s{to{transform:rotate(360deg)}}h1{margin:0;font-size:21px;line-height:1.3;font-weight:650;max-width:340px}" +
+            "p{margin:0;max-width:340px;color:#5c5a54}p.n{font-size:13px;color:#8a877f}" +
+            "a.b,a.c{display:block;box-sizing:border-box;width:100%;max-width:300px;padding:13px 20px;border-radius:12px;text-decoration:none;font-weight:600}" +
+            "a.b{background:#181816;color:#fff;margin-top:8px}a.c{background:#fff;color:#181816;border:1px solid #d6d3cc}" +
+            "a.l{color:#1f6f54;font-size:15px;margin-top:6px}</style><main id=m>${waitBody()}</main>"
+    }
+
+    private fun waitBody(): String {
+        fun h(x: String) = android.text.TextUtils.htmlEncode(s(x))
+        val internet = Net.internet() != null
+        val retry = "Try again" to RETRY
+        val wifi = "Open Wi-Fi settings" to WIFI
+        // kimem.app only helps while it runs the restaurant (the Main is the backup); otherwise it would
+        // hand the device straight back to the Main it can't reach.
+        val cloud = ("Use kimem.app instead" to CLOUDGO).takeIf { internet && mode == "join" && !prefs.getBoolean("mainActive", true) }
+        val (title, detail, buttons) = when {
+            mode == "main" -> Triple("Kimem on this device is starting…", "It opens by itself in a few seconds.", listOf(retry))
+            mode == "join" && offWifi() -> Triple("This device isn't on Wi-Fi", "The Main is reached over the restaurant's Wi-Fi or the Main's hotspot. Join one of them and Kimem opens by itself.", listOfNotNull(wifi, retry, cloud))
+            mode == "join" && apart -> Triple("This Wi-Fi keeps devices apart", "The router doesn't let devices reach each other. Join the Main's hotspot and Kimem opens by itself.", listOfNotNull(wifi, retry, cloud))
+            mode == "join" && guessApart -> Triple("Can't reach the Main", "Check that the Main is on and on this Wi-Fi. If it is, this Wi-Fi may keep devices apart: join the Main's hotspot instead.", listOfNotNull(retry, wifi, cloud))
+            mode == "join" && lost -> Triple("Can't reach the Main", "Check that the Main is on and on the same Wi-Fi as this device. Kimem keeps looking and opens by itself when it answers.", listOfNotNull(retry, wifi, cloud))
+            mode == "cloud" && !internet -> Triple("No internet", "Kimem opens again by itself when the internet is back.", listOf(wifi, retry))
+            mode == "cloud" && lost -> Triple("kimem.app isn't answering", "It's usually back within a minute. This page opens by itself.", listOf(retry))
+            else -> Triple("Connecting…", "This page opens by itself when the connection is back.", listOf(retry))
+        }
+        val b = buttons.mapIndexed { i, (label, href) -> "<a class=${if (i == 0) "b" else "c"} href='$href'>${h(label)}</a>" }.joinToString("")
+        return "<div class=s></div><h1>${h(title)}</h1><p>${h(detail)}</p>$b" +
+            "<a class=l href='$CHOOSE'>${h("Change how this device connects")}</a>" +
+            "<p class=n>${h("Trying again by itself every few seconds.")}</p>"
+    }
+
+    /** The screen follows what's going on (Wi-Fi off, then on; the Main found but not answering). */
+    private fun updateWaiting() {
+        if (!waitingShown) return
+        web.evaluateJavascript("(function(m){if(m)m.innerHTML=${JSONObject.quote(waitBody())}})(document.getElementById('m'))", null)
     }
 
     private fun barLang(): String {
@@ -899,6 +955,12 @@ class MainActivity : Activity() {
             when (req.url.toString()) {
                 RETRY -> { retryNow(); return true }
                 CHOOSE -> { confirmLeaveMain({ openStart(resume = true) }); return true }
+                WIFI -> { openWifi(); return true }
+                CLOUDGO -> {
+                    prefs.edit().putString("mode", "cloud").apply()
+                    openCloud()
+                    return true
+                }
             }
             if (allowed(req.url)) return false
             // Kimem at an address on this restaurant's network (the Main's Wi-Fi address, e.g. kimem.app
@@ -918,6 +980,7 @@ class MainActivity : Activity() {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             current = url ?: ""
+            if (url?.startsWith("http") == true) waitingShown = false
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
@@ -932,8 +995,7 @@ class MainActivity : Activity() {
                 // counts as the failure it is.
                 view.evaluateJavascript("navigator.serviceWorker&&navigator.serviceWorker.getRegistrations().then(function(r){r.forEach(function(x){x.unregister()})}).catch(function(){})", null)
                 if (view.title?.startsWith("Offline") == true && origin != null) {
-                    pageFailed = true
-                    view.loadDataWithBaseURL(null, waiting(), "text/html", "utf-8", null)
+                    showWaiting(view)
                     misses = 1
                     checkNow()
                     return
@@ -945,16 +1007,16 @@ class MainActivity : Activity() {
 
         override fun onReceivedError(view: WebView, req: WebResourceRequest, error: WebResourceError) {
             if (!req.isForMainFrame || origin == null) return
-            pageFailed = true
-            // Not Android's grey error page: Kimem's background with a spinner, the bar says what's going on.
-            main.post { view.loadDataWithBaseURL(null, waiting(), "text/html", "utf-8", null) }
+            // Not Android's grey error page, and not a blank one: what's wrong, what to do, and a way out.
+            main.post { showWaiting(view) }
             // Check at once rather than at the next beat.
             misses = 1
             main.post { if (origin != null) { val o = origin; Thread { val ok = get("$o/api/ready", 3000) != null; main.post { if (origin == o) healthResult(ok) } }.start() } }
         }
 
         override fun onReceivedHttpError(view: WebView, req: WebResourceRequest, res: WebResourceResponse) {
-            if (req.isForMainFrame && res.statusCode >= 502) pageFailed = true
+            // A server restarting (a deploy) answers 502/503 with an empty page: the same screen as no connection.
+            if (req.isForMainFrame && res.statusCode >= 502 && origin != null) main.post { showWaiting(view); checkNow() }
         }
 
         /** The web engine crashed (most often out of memory): start the screen again instead of closing Kimem. */
@@ -999,6 +1061,9 @@ class MainActivity : Activity() {
     @Deprecated("Back never leaves Kimem")
     override fun onBackPressed() {
         when {
+            // On the "can't connect" screen Back must not go back to the page that failed (it fails again and
+            // the screen comes back: no way out). It opens the start page, where the device's choice can change.
+            waitingShown || pageFailed -> openStart(resume = true)
             web.canGoBack() -> web.goBack()
             current.startsWith(START_ORIGIN) -> if (mode.isNotEmpty()) openChosen()
             else -> openStart(resume = true)
@@ -1017,6 +1082,25 @@ class MainActivity : Activity() {
             setBackgroundColor(BG)
             addView(android.widget.ImageView(context).apply { setImageDrawable(packageManager.getApplicationIcon(packageName)) }, LinearLayout.LayoutParams(dp(72), dp(72)))
             addView(ProgressBar(context).apply { isIndeterminate = true }, LinearLayout.LayoutParams(dp(28), dp(28)).apply { topMargin = dp(28) })
+            addView(TextView(context).apply {
+                text = s("Kimem on this device is starting…")
+                setTextColor(Color.parseColor("#5c5a54"))
+                textSize = 16f
+                gravity = Gravity.CENTER
+                typeface = runCatching { ResourcesCompat.getFont(context, if (barLang() in listOf("am", "ti")) R.font.noto_ethiopic else R.font.geist) }.getOrNull()
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
+            // Stuck for long: a way out, as on every waiting screen.
+            val out = TextView(context).apply {
+                text = s("Change how this device connects")
+                setTextColor(ACCENT)
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                visibility = View.INVISIBLE
+                setOnClickListener { confirmLeaveMain({ openStart(resume = true) }) }
+            }
+            addView(out, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
+            main.postDelayed({ out.visibility = View.VISIBLE }, 30_000)
         }
         root.addView(box, 1, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         starting = box
@@ -1142,6 +1226,8 @@ class MainActivity : Activity() {
         /** Links on the waiting screen, caught in shouldOverrideUrlLoading. */
         const val RETRY = "kimem-app://retry"
         const val CHOOSE = "kimem-app://choose"
+        const val WIFI = "kimem-app://wifi"
+        const val CLOUDGO = "kimem-app://cloud"
 
         // kimem.app's colours (src/app/globals.css).
         val BG = Color.parseColor("#FAFAF8")
@@ -1154,6 +1240,25 @@ class MainActivity : Activity() {
 
         private val BAR = mapOf(
             "am" to mapOf(
+                "Can't reach the Main. Check that it's on. If it is, tap here and join the Main's hotspot." to "ዋናውን ማግኘት አልተቻለም። መብራቱን ያረጋግጡ። ከበራ እዚህ ይንኩና የዋናውን ሆትስፖት ይቀላቀሉ።",
+                "Check that the Main is on and on this Wi-Fi. If it is, this Wi-Fi may keep devices apart: join the Main's hotspot instead." to "ዋናው መብራቱንና በዚህ ዋይፋይ ላይ መሆኑን ያረጋግጡ። ከሆነ ይህ ዋይፋይ መሣሪያዎችን ሊለያይ ይችላል፤ በምትኩ የዋናውን ሆትስፖት ይቀላቀሉ።",
+                "Open Wi-Fi settings" to "የዋይፋይ ቅንብሮችን ክፈት",
+                "Use kimem.app instead" to "በምትኩ kimem.app ተጠቀም",
+                "Kimem on this device is starting…" to "በዚህ መሣሪያ ያለው ቅመም እየጀመረ ነው…",
+                "It opens by itself in a few seconds." to "በጥቂት ሰከንዶች ውስጥ በራሱ ይከፈታል።",
+                "This device isn't on Wi-Fi" to "ይህ መሣሪያ ዋይፋይ ላይ አይደለም",
+                "The Main is reached over the restaurant's Wi-Fi or the Main's hotspot. Join one of them and Kimem opens by itself." to "ዋናው የሚገኘው በምግብ ቤቱ ዋይፋይ ወይም በዋናው ሆትስፖት ነው። ከአንዱ ጋር ይገናኙ፣ ቅመም በራሱ ይከፈታል።",
+                "This Wi-Fi keeps devices apart" to "ይህ ዋይፋይ መሣሪያዎችን ያለያያል",
+                "The router doesn't let devices reach each other. Join the Main's hotspot and Kimem opens by itself." to "ራውተሩ መሣሪያዎች እንዲገናኙ አይፈቅድም። የዋናውን ሆትስፖት ይቀላቀሉ፣ ቅመም በራሱ ይከፈታል።",
+                "Can't reach the Main" to "ዋናውን ማግኘት አልተቻለም",
+                "Check that the Main is on and on the same Wi-Fi as this device. Kimem keeps looking and opens by itself when it answers." to "ዋናው መብራቱንና ከዚህ መሣሪያ ጋር በአንድ ዋይፋይ ላይ መሆኑን ያረጋግጡ። ቅመም መፈለጉን ይቀጥላል፣ ሲመልስ በራሱ ይከፈታል።",
+                "No internet" to "ኢንተርኔት የለም",
+                "Kimem opens again by itself when the internet is back." to "ኢንተርኔት ሲመለስ ቅመም በራሱ እንደገና ይከፈታል።",
+                "kimem.app isn't answering" to "kimem.app መልስ አይሰጥም",
+                "It's usually back within a minute. This page opens by itself." to "ብዙ ጊዜ በአንድ ደቂቃ ውስጥ ይመለሳል። ይህ ገጽ በራሱ ይከፈታል።",
+                "Connecting…" to "በመገናኘት ላይ…",
+                "This page opens by itself when the connection is back." to "ግንኙነቱ ሲመለስ ይህ ገጽ በራሱ ይከፈታል።",
+                "Trying again by itself every few seconds." to "በየጥቂት ሰከንዱ በራሱ እንደገና ይሞክራል።",
                 "No internet. Kimem opens again by itself when it's back. Tap to try now." to "ኢንተርኔት የለም። ሲመለስ ቅመም በራሱ እንደገና ይከፈታል። አሁን ለመሞከር ይንኩ።",
                 "Can't reach the Main. Looking for it… Tap to try now." to "ዋናውን ማግኘት አልተቻለም። እየፈለግነው ነው… አሁን ለመሞከር ይንኩ።",
                 "Trying again…" to "እንደገና እየሞከርን ነው…",
@@ -1177,6 +1282,25 @@ class MainActivity : Activity() {
                 "A Kimem update is ready. Tap to install." to "አዲስ የቅመም ማሻሻያ ዝግጁ ነው። ለመጫን ይንኩ።",
             ),
             "om" to mapOf(
+                "Can't reach the Main. Check that it's on. If it is, tap here and join the Main's hotspot." to "Isa Ijoo argachuun hin danda'amne. Banamuu isaa mirkaneessaa. Yoo banamee jiraate, as tuqiitii hotspot Isa Ijoo seenaa.",
+                "Check that the Main is on and on this Wi-Fi. If it is, this Wi-Fi may keep devices apart: join the Main's hotspot instead." to "Isni Ijoo banamuu fi Wi-Fi kana irra jiraachuu isaa mirkaneessaa. Yoo ta'e, Wi-Fi'n kun meeshaalee wal irraa fageessuu danda'a: kanaa mannaa hotspot Isa Ijoo seenaa.",
+                "Open Wi-Fi settings" to "Qindaa'ina Wi-Fi bani",
+                "Use kimem.app instead" to "Kanaa mannaa kimem.app fayyadami",
+                "Kimem on this device is starting…" to "Kimem meeshaa kana irra jiru jalqabaa jira…",
+                "It opens by itself in a few seconds." to "Sekondii muraasa keessatti ofumaan ni banama.",
+                "This device isn't on Wi-Fi" to "Meeshaan kun Wi-Fi irra hin jiru",
+                "The Main is reached over the restaurant's Wi-Fi or the Main's hotspot. Join one of them and Kimem opens by itself." to "Isni Ijoo Wi-Fi mana nyaataa ykn hotspot Isa Ijootiin argama. Tokko isaanii seenaa, Kimem ofumaan ni banama.",
+                "This Wi-Fi keeps devices apart" to "Wi-Fi'n kun meeshaalee wal irraa fageessa",
+                "The router doesn't let devices reach each other. Join the Main's hotspot and Kimem opens by itself." to "Raawuuterichi meeshaaleen wal akka argatan hin hayyamu. Hotspot Isa Ijoo seenaa, Kimem ofumaan ni banama.",
+                "Can't reach the Main" to "Isa Ijoo argachuun hin danda'amne",
+                "Check that the Main is on and on the same Wi-Fi as this device. Kimem keeps looking and opens by itself when it answers." to "Isni Ijoo banamuu fi Wi-Fi meeshaa kanaa irra jiraachuu isaa mirkaneessaa. Kimem barbaaduu itti fufa, yommuu deebisu ofumaan ni banama.",
+                "No internet" to "Interneetiin hin jiru",
+                "Kimem opens again by itself when the internet is back." to "Yommuu interneetiin deebi'u Kimem ofumaan irra deebi'ee ni banama.",
+                "kimem.app isn't answering" to "kimem.app deebii hin kennu",
+                "It's usually back within a minute. This page opens by itself." to "Yeroo baay'ee daqiiqaa tokko keessatti deebi'a. Fuulli kun ofumaan ni banama.",
+                "Connecting…" to "Walqunnamaa jira…",
+                "This page opens by itself when the connection is back." to "Yommuu walqunnamtiin deebi'u fuulli kun ofumaan ni banama.",
+                "Trying again by itself every few seconds." to "Sekondii muraasa hundaan ofumaan irra deebi'ee yaala.",
                 "No internet. Kimem opens again by itself when it's back. Tap to try now." to "Interneetiin hin jiru. Yommuu deebi'u Kimem ofumaan ni banama. Amma yaaluuf tuqi.",
                 "Can't reach the Main. Looking for it… Tap to try now." to "Isa Ijoo argachuun hin danda'amne. Barbaadaa jirra… Amma yaaluuf tuqi.",
                 "Trying again…" to "Irra deebi'amee yaalamaa jira…",
@@ -1200,6 +1324,25 @@ class MainActivity : Activity() {
                 "A Kimem update is ready. Tap to install." to "Fooyya'iinsi Kimem qophaa'eera. Fe'uuf tuqi.",
             ),
             "ti" to mapOf(
+                "Can't reach the Main. Check that it's on. If it is, tap here and join the Main's hotspot." to "ነቲ ቀንዲ ክንረኽቦ ኣይከኣልናን። ከም ዝወልዐ ኣረጋግጹ። እንተወሊዑ ኣብዚ ጠውቑ እሞ ሆትስፖት እቲ ቀንዲ ተጸንበሩ።",
+                "Check that the Main is on and on this Wi-Fi. If it is, this Wi-Fi may keep devices apart: join the Main's hotspot instead." to "እቲ ቀንዲ ከም ዝወልዐን ኣብዚ ዋይፋይ ከም ዘሎን ኣረጋግጹ። እንተኾይኑ እዚ ዋይፋይ መሳርሒታት ይፈላልዮም ይኸውን፤ ኣብ ክንድኡ ሆትስፖት እቲ ቀንዲ ተጸንበሩ።",
+                "Open Wi-Fi settings" to "ምድላው ዋይፋይ ክፈት",
+                "Use kimem.app instead" to "ኣብ ክንድኡ kimem.app ተጠቐም",
+                "Kimem on this device is starting…" to "ኣብዚ መሳርሒ ዘሎ ቅመም ይጅምር ኣሎ…",
+                "It opens by itself in a few seconds." to "ኣብ ውሑዳት ካልኢታት ባዕሉ ይኽፈት።",
+                "This device isn't on Wi-Fi" to "እዚ መሳርሒ ኣብ ዋይፋይ የለን",
+                "The Main is reached over the restaurant's Wi-Fi or the Main's hotspot. Join one of them and Kimem opens by itself." to "እቲ ቀንዲ ብዋይፋይ ቤት መግቢ ወይ ብሆትስፖት እቲ ቀንዲ እዩ ዝርከብ። ምስ ሓደ ካብኣቶም ተራኸቡ፣ ቅመም ባዕሉ ይኽፈት።",
+                "This Wi-Fi keeps devices apart" to "እዚ ዋይፋይ መሳርሒታት ይፈላልዮም",
+                "The router doesn't let devices reach each other. Join the Main's hotspot and Kimem opens by itself." to "እቲ ራውተር መሳርሒታት ክራኸቡ ኣይፈቅድን። ምስ ሆትስፖት እቲ ቀንዲ ተጸንበሩ፣ ቅመም ባዕሉ ይኽፈት።",
+                "Can't reach the Main" to "ነቲ ቀንዲ ክንረኽቦ ኣይከኣልናን",
+                "Check that the Main is on and on the same Wi-Fi as this device. Kimem keeps looking and opens by itself when it answers." to "እቲ ቀንዲ ከም ዝወልዐን ምስዚ መሳርሒ ኣብ ሓደ ዋይፋይ ከም ዘሎን ኣረጋግጹ። ቅመም ምድላይ ይቕጽል፣ ምስ መለሰ ባዕሉ ይኽፈት።",
+                "No internet" to "ኢንተርነት የለን",
+                "Kimem opens again by itself when the internet is back." to "ኢንተርነት ምስ ተመልሰ ቅመም ባዕሉ ደጊሙ ይኽፈት።",
+                "kimem.app isn't answering" to "kimem.app መልሲ ኣይህብን",
+                "It's usually back within a minute. This page opens by itself." to "መብዛሕትኡ ግዜ ኣብ ውሽጢ ደቒቕ ይምለስ። እዚ ገጽ ባዕሉ ይኽፈት።",
+                "Connecting…" to "ይራኸብ ኣሎ…",
+                "This page opens by itself when the connection is back." to "ርክብ ምስ ተመልሰ እዚ ገጽ ባዕሉ ይኽፈት።",
+                "Trying again by itself every few seconds." to "ኣብ ነፍሲ ወከፍ ውሑዳት ካልኢታት ባዕሉ ደጊሙ ይፍትን።",
                 "No internet. Kimem opens again by itself when it's back. Tap to try now." to "ኢንተርነት የለን። ምስ ተመልሰ ቅመም ባዕሉ ይኽፈት። ሕጂ ንምፍታን ጠውቑ።",
                 "Can't reach the Main. Looking for it… Tap to try now." to "ነቲ ቀንዲ ክንረኽቦ ኣይከኣልናን። ንደልዮ ኣለና… ሕጂ ንምፍታን ጠውቑ።",
                 "Trying again…" to "ደጊምና ንፍትን ኣለና…",

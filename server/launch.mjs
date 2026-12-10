@@ -324,7 +324,7 @@ const T={en:{lost:"Connection lost. Trying again…",title:"Setting up the Main"
 am:{lost:"ግንኙነቱ ተቋርጧል። እንደገና በመሞከር ላይ…",title:"ዋናውን በማዘጋጀት ላይ",ask:"ከkimem.app፣ ቅንብሮች፣ Kimem Box ላይ ያለውን ባለ 6 አሃዝ ኮድ ያስገቡ። ኢንተርኔት የሚያስፈልገው ለዚህ ጊዜ ብቻ ነው።",start:"ጀምር",once:"ቅመም ወደዚህ መሣሪያ እየገባ ነው። ይህ አንድ ጊዜ ብቻ ነው።",s1:"ቅመምን በማውረድ ላይ",s2:"በመክፈት ላይ",s3:"ቅመምን በመጀመር ላይ",of:"ከ{b} ሜባ {a}",wait:"በመገናኘት ላይ…",keep:"ቅመምን ክፍት ያድርጉ፣ መሣሪያውም ቻርጅ ላይ ይሁን። ኢንተርኔቱ ቢቋረጥ በራሱ ይቀጥላል።",code:"ኮዱ አልሰራም። በkimem.app ላይ አዲስ ኮድ ይስሩ።",tries:"ብዙ ሙከራ ሆኗል። 10 ደቂቃ ይጠብቁ።",net:"ኢንተርኔት የለም። ለዚህ የመጀመሪያ ዝግጅት መሣሪያውን ከኢንተርኔት ጋር ያገናኙ።",other:"ችግር ተፈጥሯል። እንደገና ይሞክሩ።",privacy:"ግላዊነት",terms:"ውሎች"},
 om:{lost:"Walqunnaminni citeera. Irra deebi'ee yaalaa jira…",title:"Ijoo qopheessaa jira",ask:"Koodii lakkoofsa 6 kimem.app irraa galchaa: Qindaa'ina, Kimem Box. Interneetiin yeroo kana qofa barbaachisa.",start:"Jalqabi",once:"Kimem meeshaa kana irratti galaa jira. Kun al tokko qofa.",s1:"Kimem buusaa jira",s2:"Banaa jira",s3:"Kimem jalqabaa jira",of:"MB {b} keessaa {a}",wait:"Walqunnamaa jira…",keep:"Kimem banaa dhiisaa, meeshaan chaarjii irra haa jiraatu. Interneetiin yoo citee ofumaan itti fufa.",code:"Koodiin kun hin hojjenne. kimem.app irratti haaraa uumaa.",tries:"Yaaliin baay'ateera. Daqiiqaa 10 eegaa.",net:"Interneetiin hin jiru. Qophii jalqabaa kanaaf meeshaa kana interneetitti walqabsiisaa.",other:"Rakkoon uumame. Irra deebi'aa yaalaa.",privacy:"Dhuunfaa",terms:"Haalota"},
 ti:{lost:"ርክብ ተቋሪጹ። እንደገና ይፍትን ኣሎ…",title:"ቀንዲ ይዳሎ ኣሎ",ask:"ካብ kimem.app፣ ቅጥዕታት፣ Kimem Box ዘሎ 6 ኣሃዛት ዘለዎ ኮድ ኣእትዉ። ኢንተርነት ዘድሊ ነዚ ሕጂ ጥራይ እዩ።",start:"ጀምር",once:"ቅመም ናብዚ መሳርሒ ይኣቱ ኣሎ። እዚ ሓንሳብ ጥራይ እዩ።",s1:"ቅመም ይወርድ ኣሎ",s2:"ይኽፈት ኣሎ",s3:"ቅመም ይጅምር ኣሎ",of:"ካብ {b} ሜባ {a}",wait:"ይራኸብ ኣሎ…",keep:"ቅመም ክፉት ግደፉ፣ መሳርሒውን ኣብ ቻርጅ ይኹን። ኢንተርነት እንተ ተቋሪጹ ባዕሉ ይቕጽል።",code:"እቲ ኮድ ኣይሰርሐን። ኣብ kimem.app ሓድሽ ስርሑ።",tries:"ብዙሕ ፈተነ ኮይኑ። 10 ደቒቕ ተጸበዩ።",net:"ኢንተርነት የለን። ነዚ ቀዳማይ ምድላው ነዚ መሳርሒ ምስ ኢንተርነት ኣራኽብዎ።",other:"ጸገም ተፈጢሩ። ደጊምኩም ፈትኑ።",privacy:"ብሕትነት",terms:"ውዕላት"}};
-const N={en:"English",am:"አማርኛ",om:"Oromoo",ti:"ትግርኛ"};
+const N={en:"English",am:"አማርኛ",om:"Afaan Oromoo",ti:"ትግርኛ"};
 let L=localStorage.getItem("kimem.lang")||(document.cookie.match(/kimem-lang=(\w+)/)||[])[1]||(navigator.language||"en").slice(0,2);if(!T[L])L="en";
 const $=(i)=>document.getElementById(i);let last=null;
 function lang(l){L=l;try{localStorage.setItem("kimem.lang",l)}catch(e){}document.documentElement.lang=l;
@@ -699,6 +699,8 @@ env = {
   KIMEM_CLOUD_URL: CLOUD,
   APP_URL: CLOUD,
   KIMEM_MODE: "box",
+  // The box pages say "the Main" and "Wi-Fi" here, not "the box" and "router" (src/app/box/page.tsx).
+  KIMEM_DEVICE: "android",
   KIMEM_TICK: "off",
   KIMEM_VERSION: version,
   NODE_ENV: "production",
