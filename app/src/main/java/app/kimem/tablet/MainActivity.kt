@@ -1020,6 +1020,9 @@ class MainActivity : Activity() {
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            // The bar is decided for the page now showing: Back to the start page left the Main's "No Wi-Fi"
+            // bar over its "Check for updates" (it was decided while the old page was still up).
+            if (!waitingShown) { if (lost) showBar() else hideBar() }
             if (freshHistory && !waitingShown && (url?.startsWith("http") == true)) {
                 freshHistory = false
                 view.clearHistory()
