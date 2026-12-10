@@ -840,6 +840,8 @@ class MainActivity : Activity() {
     private fun getFull() {
         if (fullBusy) return
         fullBusy = true
+        // Someone is watching the bar: the screen stays on until it's done.
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         prefs.edit().putLong("afterFull", System.currentTimeMillis()).apply()
         val say = { e: JSONObject -> if (current.startsWith(START_ORIGIN)) web.evaluateJavascript("window.__shell&&window.__shell(${JSONObject.quote(e.put("t", "full").toString())})", null) }
         say(JSONObject().put("state", "downloading").put("done", 0).put("total", 0))
@@ -848,6 +850,7 @@ class MainActivity : Activity() {
             { ok ->
                 main.post {
                     fullBusy = false
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     say(JSONObject().put("state", if (ok) "ready" else "failed"))
                     if (ok) installApk()
                 }

@@ -48,10 +48,12 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
      */
     private fun wanted(): String {
         val app = context.getSharedPreferences("app", Context.MODE_PRIVATE)
-        // "Make this the Main" tapped (afterFull, last 24 h): the full one, never the small one over it.
-        val becomingMain = System.currentTimeMillis() - app.getLong("afterFull", 0) < 24 * 3_600_000L
-        return if (app.getString("mode", "") == "main" || becomingMain) "apk" else "apk-lite"
+        return if (app.getString("mode", "") == "main" || becomingMain()) "apk" else "apk-lite"
     }
+
+    /** "Make this the Main" tapped on the small app in the last 24 h (afterFull). */
+    private fun becomingMain() =
+        System.currentTimeMillis() - context.getSharedPreferences("app", Context.MODE_PRIVATE).getLong("afterFull", 0) < 24 * 3_600_000L
 
     fun start() {
         if (pendingApk > 0) ready()
@@ -71,6 +73,8 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
     private fun check() {
         try {
             if (System.currentTimeMillis() - prefs.getLong("checkedAt", 0) < 6 * 3_600_000L) return
+            // Being made the Main: the full app comes down in front of them (fetchFull, with the bar), not here.
+            if (BuildConfig.LITE && becomingMain()) return
             if (!mayDownload()) return
             prefs.edit().putLong("checkedAt", System.currentTimeMillis()).apply()
             // The pages may hold the app on a Wi-Fi without internet (the Main's hotspot): updates go over
@@ -100,7 +104,8 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
      * and checked; then [ready] offers the install.
      */
     fun fetchFull(progress: (Long, Long) -> Unit, done: (Boolean) -> Unit) {
-        worker.execute {
+        // Its own thread: never queued behind the background check.
+        Thread {
             val ok = synchronized(this) {
                 runCatching {
                     // Already here from an earlier try: straight to installing.
@@ -126,7 +131,7 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
                 }.getOrElse { Log.i(TAG, "full app: ${it.message}"); false }
             }
             done(ok)
-        }
+        }.start()
     }
 
     /** The last failure can't be fixed by trying again (a bad file, not a dropped connection). */
