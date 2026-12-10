@@ -1,0 +1,1 @@
+Kimem: placeholder so the small app (no Kimem inside) runs as a 64-bit app on 64-bit devices. In 32-bit mode a device reads as 32-bit and could never be made the Main.

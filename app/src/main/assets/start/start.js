@@ -5,9 +5,14 @@
 
 const T = {
   am: {
-    "Getting the full Kimem app for the Main (about 55 MB)… Keep this screen open.": "ለዋናው ሙሉውን የቅመም መተግበሪያ በማውረድ ላይ (55 ሜባ ገደማ)… ይህን ገጽ ክፍት ይተዉት።",
-    "Downloaded. Tap Install, then open Kimem: this device becomes the Main.": "ወርዷል። ጫን የሚለውን ይንኩ፣ ከዚያ ቅመምን ይክፈቱ፤ ይህ መሣሪያ ዋና ይሆናል።",
-    "Couldn't download it. Check the internet and try again.": "ማውረድ አልተቻለም። ኢንተርኔቱን አረጋግጠው እንደገና ይሞክሩ።",
+    "Connection lost. Trying again…": "ግንኙነቱ ተቋርጧል። እንደገና በመሞከር ላይ…",
+    "First it downloads Kimem for the Main (about 53 MB, once). Best on Wi-Fi.": "መጀመሪያ ለዋናው ቅመምን ያወርዳል (53 ሜባ ገደማ፣ አንድ ጊዜ)። በዋይፋይ ቢሆን ይመረጣል።",
+    "Downloading the full Kimem app": "ሙሉውን የቅመም መተግበሪያ በማውረድ ላይ",
+    "{done} of {total} MB": "ከ{total} ሜባ {done}",
+    "Starting…": "በመጀመር ላይ…",
+    "Only the Main needs it. Keep Kimem open and the device on charge; if the internet drops, it carries on by itself.": "የሚያስፈልገው ዋናው ብቻ ነው። ቅመምን ክፍት ያድርጉ፣ መሣሪያውም ቻርጅ ላይ ይሁን፤ ኢንተርኔቱ ቢቋረጥ በራሱ ይቀጥላል።",
+    "Downloaded. Android now asks to install it: tap Install, then Open.": "ወርዷል። አሁን አንድሮይድ መጫን ይጠይቃል፤ ጫን ይንኩ፣ ከዚያ ክፈት።",
+    "The download stopped. Check the internet and tap Make this the Main again: it carries on where it stopped.": "ማውረዱ ቆሟል። ኢንተርኔቱን አረጋግጠው ይህን ዋና አድርግ እንደገና ይንኩ፤ ካቆመበት ይቀጥላል።",
     "That address is this device. Type the Main's address, or go back and pick Make this the Main.": "ያ አድራሻ ይህ መሣሪያ ራሱ ነው። የዋናውን አድራሻ ይጻፉ፣ ወይም ወደ ኋላ ተመልሰው ይህን ዋና ያድርጉት የሚለውን ይምረጡ።",
     "{name} is on this Wi-Fi, but can't be reached": "{name} በዚህ ዋይፋይ ላይ አለ፤ ግን ማግኘት አልተቻለም",
     "The Main is on this Wi-Fi, but can't be reached": "ዋናው በዚህ ዋይፋይ ላይ አለ፤ ግን ማግኘት አልተቻለም",
@@ -47,9 +52,14 @@ const T = {
     "this device's Kimem": "የዚህ መሣሪያ ቅመም",
   },
   om: {
-    "Getting the full Kimem app for the Main (about 55 MB)… Keep this screen open.": "Appii Kimem guutuu Ijoof buusaa jira (gara 55 MB)… Fuula kana banaa dhiisaa.",
-    "Downloaded. Tap Install, then open Kimem: this device becomes the Main.": "Bu'eera. Install tuqaa, achiis Kimem banaa: meeshaan kun Ijoo ta'a.",
-    "Couldn't download it. Check the internet and try again.": "Buusuun hin danda'amne. Interneetii mirkaneessaa irra deebi'aa yaalaa.",
+    "Connection lost. Trying again…": "Walqunnaminni citeera. Irra deebi'ee yaalaa jira…",
+    "First it downloads Kimem for the Main (about 53 MB, once). Best on Wi-Fi.": "Jalqaba Kimem Ijoof ni buusa (gara 53 MB, al tokko). Wi-Fi irratti wayya.",
+    "Downloading the full Kimem app": "Appii Kimem guutuu buusaa jira",
+    "{done} of {total} MB": "MB {total} keessaa {done}",
+    "Starting…": "Jalqabaa jira…",
+    "Only the Main needs it. Keep Kimem open and the device on charge; if the internet drops, it carries on by itself.": "Kan isa barbaachisu Ijoo qofa. Kimem banaa dhiisaa, meeshaan chaarjii irra haa jiraatu; interneetiin yoo citee ofumaan itti fufa.",
+    "Downloaded. Android now asks to install it: tap Install, then Open.": "Bu'eera. Amma Android fe'uuf gaafata: Install tuqaa, achiis Open.",
+    "The download stopped. Check the internet and tap Make this the Main again: it carries on where it stopped.": "Buusuun dhaabbate. Interneetii mirkaneessaatii Kana Ijoo godhi irra deebi'aa tuqaa: bakka itti dhaabbaterraa itti fufa.",
     "That address is this device. Type the Main's address, or go back and pick Make this the Main.": "Teessoon sun meeshaa kana mataa isaati. Teessoo Isa Ijoo barreessi, ykn duubatti deebi'iitii Kana Isa Ijoo godhi filadhu.",
     "{name} is on this Wi-Fi, but can't be reached": "{name} Wi-Fi kana irra jira, garuu argachuun hin danda'amne",
     "The Main is on this Wi-Fi, but can't be reached": "Isa Ijoon Wi-Fi kana irra jira, garuu argachuun hin danda'amne",
@@ -89,9 +99,14 @@ const T = {
     "this device's Kimem": "Kimem meeshaa kanaa",
   },
   ti: {
-    "Getting the full Kimem app for the Main (about 55 MB)… Keep this screen open.": "ንቀንዲ ምሉእ ናይ ቅመም መተግበሪ ይወርድ ኣሎ (ኣስታት 55 ሜባ)… እዚ ገጽ ክፉት ግደፍዎ።",
-    "Downloaded. Tap Install, then open Kimem: this device becomes the Main.": "ወሪዱ። ኣጽዕን ዝብል ጠውቑ፣ ድሕሪኡ ቅመም ክፈቱ፤ እዚ መሳርሒ ቀንዲ ይኸውን።",
-    "Couldn't download it. Check the internet and try again.": "ክወርድ ኣይከኣለን። ኢንተርነት ኣረጋጊጽኩም እንደገና ፈትኑ።",
+    "Connection lost. Trying again…": "ርክብ ተቋሪጹ። እንደገና ይፍትን ኣሎ…",
+    "First it downloads Kimem for the Main (about 53 MB, once). Best on Wi-Fi.": "መጀመርታ ንቀንዲ ቅመም የውርድ (ኣስታት 53 ሜባ፣ ሓንሳብ)። ብዋይፋይ ይሓይሽ።",
+    "Downloading the full Kimem app": "ምሉእ ናይ ቅመም መተግበሪ ይወርድ ኣሎ",
+    "{done} of {total} MB": "ካብ {total} ሜባ {done}",
+    "Starting…": "ይጅምር ኣሎ…",
+    "Only the Main needs it. Keep Kimem open and the device on charge; if the internet drops, it carries on by itself.": "ዘድልዮ ቀንዲ ጥራይ እዩ። ቅመም ክፉት ግደፉ፣ መሳርሒውን ኣብ ቻርጅ ይኹን፤ ኢንተርነት እንተ ተቋሪጹ ባዕሉ ይቕጽል።",
+    "Downloaded. Android now asks to install it: tap Install, then Open.": "ወሪዱ። ሕጂ ኣንድሮይድ ክጽዕኖ ይሓትት፤ ኣጽዕን ጠውቑ፣ ድሕሪኡ ክፈት።",
+    "The download stopped. Check the internet and tap Make this the Main again: it carries on where it stopped.": "ምውራድ ደው ኢሉ። ኢንተርነት ኣረጋጊጽኩም ነዚ ቀንዲ ግበሮ እንደገና ጠውቑ፤ ካብ ዝኣተወሉ ይቕጽል።",
     "That address is this device. Type the Main's address, or go back and pick Make this the Main.": "እቲ ኣድራሻ እዚ መሳርሒ ባዕሉ እዩ። ኣድራሻ እቲ ቀንዲ ጸሓፉ፣ ወይ ንድሕሪት ተመሊስኩም ነዚ ቀንዲ ግበሮ ዝብል ምረጹ።",
     "{name} is on this Wi-Fi, but can't be reached": "{name} ኣብዚ ዋይፋይ ኣሎ፤ ግን ክርከብ ኣይከኣለን",
     "The Main is on this Wi-Fi, but can't be reached": "እቲ ቀንዲ ኣብዚ ዋይፋይ ኣሎ፤ ግን ክርከብ ኣይከኣለን",
@@ -136,6 +151,14 @@ const LANGS = [["en", "English"], ["am", "አማርኛ"], ["om", "Oromoo"], ["ti
 const $ = (id) => document.getElementById(id);
 const native = window.KimemShell;
 const info = native ? JSON.parse(native.info()) : { canMain: true, mode: "", wifi: "", resume: null };
+// Asked too early, the app answers "{}": ask again once the page is up, then redraw.
+if (native && !("canMain" in info)) {
+  setTimeout(() => {
+    Object.assign(info, JSON.parse(native.info()));
+    canMain();
+    wifi();
+  }, 300);
+}
 
 function pickLang() {
   try {
@@ -201,6 +224,7 @@ function mainWarn() {
 }
 
 function canMain() {
+  $("needs-full").hidden = !info.lite;
   $("main-no").hidden = info.canMain;
   $("main-no").textContent = t("This device can't be the Main: it needs a 64-bit Android with at least 3 GB of memory. It can join the Main.");
   $("main-go").disabled = !info.canMain;
@@ -272,12 +296,40 @@ window.__shell = (raw) => {
     $("addr").value = m[2] ? `${m[1]}:${m[2]}` : m[1];
     join(m[1], m[2] || 3300, "", "");
   } else if (e.t === "full") {
-    // The small app on a device being made the Main: the full app comes down first.
-    const msg = { downloading: "Getting the full Kimem app for the Main (about 55 MB)… Keep this screen open.", ready: "Downloaded. Tap Install, then open Kimem: this device becomes the Main.", failed: "Couldn't download it. Check the internet and try again." }[e.state];
-    if (!msg) return;
-    $("main-no").hidden = false;
-    $("main-no").textContent = t(msg);
+    // The small app on a device being made the Main: the full app coming down, with a real bar.
+    const box = $("full");
+    const bar = $("full-bar");
+    $("main-no").hidden = true;
+    box.hidden = false;
     $("main-go").disabled = e.state === "downloading";
+    if (e.state === "downloading") {
+      const total = Number(e.total) || 0;
+      const done = Number(e.done) || 0;
+      const mb = (n) => (n / 1e6).toFixed(1);
+      if (total < 0) {
+        // The connection dropped: the bar stays where it got to, it carries on by itself.
+        $("full-text").textContent = t("Connection lost. Trying again…");
+        $("full-pct").textContent = "";
+        return;
+      }
+      bar.parentElement.classList.toggle("wait", !total);
+      bar.style.width = total ? `${Math.min(100, (done / total) * 100).toFixed(1)}%` : "";
+      $("full-text").textContent = total ? t("{done} of {total} MB", { done: mb(done), total: mb(total) }) : t("Starting…");
+      $("full-pct").textContent = total ? `${Math.floor((done / total) * 100)}%` : "";
+      $("full-note").textContent = t("Only the Main needs it. Keep Kimem open and the device on charge; if the internet drops, it carries on by itself.");
+      $("main-go").textContent = t("Downloading the full Kimem app");
+    } else if (e.state === "ready") {
+      bar.parentElement.classList.remove("wait");
+      bar.style.width = "100%";
+      $("full-pct").textContent = "100%";
+      $("full-text").textContent = "";
+      $("full-note").textContent = t("Downloaded. Android now asks to install it: tap Install, then Open.");
+      $("main-go").textContent = t("Make this the Main");
+    } else {
+      bar.parentElement.classList.remove("wait");
+      $("full-note").textContent = t("The download stopped. Check the internet and tap Make this the Main again: it carries on where it stopped.");
+      $("main-go").textContent = t("Make this the Main");
+    }
   } else if (e.t === "join-failed") {
     const btn = document.querySelector("#by-address .btn");
     btn.disabled = false;

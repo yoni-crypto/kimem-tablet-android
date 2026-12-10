@@ -9,7 +9,10 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val main = LocalServer.chosen(context)
-        if ((context.getSharedPreferences("app", Context.MODE_PRIVATE).getString("mode", "") ?: "").isEmpty()) return
+        val prefs = context.getSharedPreferences("app", Context.MODE_PRIVATE)
+        // The full app just installed over the small one for "Make this the Main": open it, it carries on.
+        val becomingMain = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED && prefs.contains("afterFull") && !BuildConfig.LITE
+        if ((prefs.getString("mode", "") ?: "").isEmpty() && !becomingMain) return
         // The Main starts Kimem at once, even before the screen is unlocked: the others are waiting for it.
         if (main) runCatching { KeepAliveService.start(context) }
         // New orders still buzz the phone before anyone opens Kimem again.

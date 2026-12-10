@@ -46,8 +46,12 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
      * the database, ~53 MB); every other device takes the small one (a few MB), also when it has the full
      * one now. Before 1.50 there was only the full app.
      */
-    private fun wanted(): String =
-        if (context.getSharedPreferences("app", Context.MODE_PRIVATE).getString("mode", "") == "main") "apk" else "apk-lite"
+    private fun wanted(): String {
+        val app = context.getSharedPreferences("app", Context.MODE_PRIVATE)
+        // "Make this the Main" tapped (afterFull, last 24 h): the full one, never the small one over it.
+        val becomingMain = System.currentTimeMillis() - app.getLong("afterFull", 0) < 24 * 3_600_000L
+        return if (app.getString("mode", "") == "main" || becomingMain) "apk" else "apk-lite"
+    }
 
     fun start() {
         if (pendingApk > 0) ready()
@@ -91,45 +95,103 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
 
     /**
      * "Make this the Main" on the small app: the full one now, over any connection (someone is waiting
-     * for it). [done] gets true once it's downloaded and checked, then [ready] offers the install.
+     * for it). [progress] gets bytes so far and the total (to draw the bar); a dropped connection is
+     * picked up where it stopped, a few times, before giving up. [done] gets true once it's downloaded
+     * and checked; then [ready] offers the install.
      */
-    fun fetchFull(done: (Boolean) -> Unit) {
+    fun fetchFull(progress: (Long, Long) -> Unit, done: (Boolean) -> Unit) {
         worker.execute {
             val ok = synchronized(this) {
                 runCatching {
-                    val http = Net.internet()?.let { n -> this.http.newBuilder().socketFactory(n.socketFactory).build() } ?: this.http
-                    val m = manifest(http, "apk") ?: return@runCatching false
+                    // Already here from an earlier try: straight to installing.
+                    if (pendingApk > 0 && prefs.getString("apkKind", "") == "apk") return@runCatching true
+                    // The connection now (it can change mid-download: Wi-Fi drops, mobile data takes over);
+                    // a stalled one is given up on after 20 s, not 60.
+                    val client = {
+                        val b = this.http.newBuilder().readTimeout(20, TimeUnit.SECONDS)
+                        Net.internet()?.let { n -> b.socketFactory(n.socketFactory) }
+                        b.build()
+                    }
+                    val m = manifest(client(), "apk") ?: return@runCatching false
                     if (m.getInt("build") < BuildConfig.VERSION_CODE) return@runCatching false
-                    download(http, m)
+                    var got = false
+                    for (attempt in 1..8) {
+                        got = runCatching { download(client(), m, progress) }.getOrDefault(false)
+                        if (got || lastFailFinal) break
+                        // On the screen: "Connection lost, trying again…" (total -1).
+                        progress(-1, -1)
+                        Thread.sleep(minOf(3_000L * attempt, 15_000L))
+                    }
+                    got
                 }.getOrElse { Log.i(TAG, "full app: ${it.message}"); false }
             }
             done(ok)
         }
     }
 
-    /** Downloads, checks the sha256 and the signature, keeps it as the pending APK. */
-    private fun download(http: OkHttpClient, m: JSONObject): Boolean {
+    /** The last failure can't be fixed by trying again (a bad file, not a dropped connection). */
+    @Volatile private var lastFailFinal = false
+
+    /**
+     * Downloads (resuming a part already here for the same file), checks the sha256 and the signature,
+     * keeps it as the pending APK.
+     */
+    private fun download(http: OkHttpClient, m: JSONObject, progress: ((Long, Long) -> Unit)? = null): Boolean {
+        lastFailFinal = false
         try {
             val build = m.getInt("build")
             val kind = m.optString("kind", "apk")
+            val sha = m.getString("sha256")
             val url = m.getString("url").let { if (it.startsWith("http")) it else "${BuildConfig.CLOUD}$it" }
             val tmp = File(apkFile.path + ".part")
-            http.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                if (!r.isSuccessful) return false
-                r.body?.byteStream()?.use { input -> tmp.outputStream().use { input.copyTo(it) } } ?: return false
+            // A part of another file: start again.
+            if (prefs.getString("partSha", "") != sha) {
+                tmp.delete()
+                prefs.edit().putString("partSha", sha).apply()
             }
-            val ok = (kind == "apk" || kind == "apk-lite") && Release.sha256(tmp) == m.getString("sha256") &&
-                Release.verify(kind, build, m.getString("version"), m.getString("sha256"), m.getString("signature"))
+            val have = if (tmp.exists()) tmp.length() else 0L
+            val req = Request.Builder().url(url).apply { if (have > 0) header("Range", "bytes=$have-") }.build()
+            http.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) return false
+                val body = r.body ?: return false
+                val resumed = r.code == 206 && have > 0
+                val start = if (resumed) have else 0L
+                val total = (if (body.contentLength() > 0) body.contentLength() + start else m.optLong("size", -1L))
+                var done = start
+                var told = 0L
+                progress?.invoke(done, total)
+                body.byteStream().use { input ->
+                    java.io.FileOutputStream(tmp, resumed).use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            done += n
+                            val now = System.currentTimeMillis()
+                            if (now - told > 300) {
+                                told = now
+                                progress?.invoke(done, total)
+                            }
+                        }
+                    }
+                }
+                progress?.invoke(done, total)
+            }
+            val ok = (kind == "apk" || kind == "apk-lite") && Release.sha256(tmp) == sha &&
+                Release.verify(kind, build, m.getString("version"), sha, m.getString("signature"))
             if (!ok) {
                 Log.w(TAG, "$kind $build failed the signature check, thrown away")
                 tmp.delete()
+                lastFailFinal = true
                 return false
             }
             tmp.renameTo(apkFile)
-            prefs.edit().putInt("apk", build).putString("apkVersion", m.getString("version")).putString("apkKind", kind).apply()
+            prefs.edit().putInt("apk", build).putString("apkVersion", m.getString("version")).putString("apkKind", kind).remove("partSha").apply()
             ready()
             return true
         } catch (e: Exception) {
+            // Dropped connection: the part stays, the next try carries on from it.
             Log.i(TAG, "download: ${e.message}")
             return false
         }

@@ -181,6 +181,10 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         visible = true
+        if (installAfterAllow && (Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls())) {
+            installAfterAllow = false
+            installApk()
+        }
         startAlerts()
     }
 
@@ -704,6 +708,7 @@ class MainActivity : Activity() {
                 .put("mode", mode)
                 .put("wifi", wifiName())
                 .put("version", BuildConfig.VERSION_NAME)
+                .put("lite", BuildConfig.LITE)
             if (resume && mode.isNotEmpty()) o.put("resume", JSONObject().put("mode", mode).put("name", if (mode == "join") prefs.getString("mainName", "") else ""))
             return o.toString()
         }
@@ -828,16 +833,26 @@ class MainActivity : Activity() {
         private fun kimemPage() = !current.startsWith(START_ORIGIN) && runCatching { allowed(Uri.parse(current)) }.getOrDefault(false)
     }
 
+    private var fullBusy = false
+    /** Waiting for Android's "Allow from this source" to come back, then installing by itself. */
+    private var installAfterAllow = false
+
     private fun getFull() {
+        if (fullBusy) return
+        fullBusy = true
         prefs.edit().putLong("afterFull", System.currentTimeMillis()).apply()
-        val say = { state: String -> web.evaluateJavascript("window.__shell&&window.__shell(${JSONObject.quote(JSONObject().put("t", "full").put("state", state).toString())})", null) }
-        say("downloading")
-        updater.fetchFull { ok ->
-            main.post {
-                say(if (ok) "ready" else "failed")
-                if (ok) installApk()
-            }
-        }
+        val say = { e: JSONObject -> if (current.startsWith(START_ORIGIN)) web.evaluateJavascript("window.__shell&&window.__shell(${JSONObject.quote(e.put("t", "full").toString())})", null) }
+        say(JSONObject().put("state", "downloading").put("done", 0).put("total", 0))
+        updater.fetchFull(
+            { done, total -> main.post { say(JSONObject().put("state", "downloading").put("done", done).put("total", total)) } },
+            { ok ->
+                main.post {
+                    fullBusy = false
+                    say(JSONObject().put("state", if (ok) "ready" else "failed"))
+                    if (ok) installApk()
+                }
+            },
+        )
     }
 
     /** 64-bit with the runtime inside (or the small app, which gets it), and memory for the database and the server (3 GB, a little less is reported). */
@@ -845,7 +860,10 @@ class MainActivity : Activity() {
         val m = ActivityManager.MemoryInfo().also { (getSystemService(ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it) }
         // A "3 GB" device reports about 2.6-2.8 GB (the Galaxy Tab A7 2.64 GB, and it runs the Main fine
         // with ~250 MB); a "2 GB" one about 1.8 GB.
-        val runtime = LocalServer.available(this) || (BuildConfig.LITE && Build.SUPPORTED_64_BIT_ABIS.contains("arm64-v8a"))
+        // The small app: a 64-bit device, asked of the system itself (an app installed in 32-bit mode reads
+        // as 32-bit, which made the A32 "unable" to be the Main on 10 Dec).
+        val arm64 = Build.SUPPORTED_64_BIT_ABIS.contains("arm64-v8a") || runCatching { java.io.File("/system/lib64").isDirectory }.getOrDefault(false)
+        val runtime = LocalServer.available(this) || (BuildConfig.LITE && arm64)
         return runtime && m.totalMem >= 2_400L * 1024 * 1024
     }
 
@@ -867,9 +885,12 @@ class MainActivity : Activity() {
     // The WebView
 
     private inner class Client : WebViewClient() {
-        override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? =
+        override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
+            // The page's own script can ask KimemShell before onPageStarted has run: know the page from its request.
+            if (req.isForMainFrame) current = req.url.toString()
             // Only the start page's own files (assets/start) come from inside the app.
-            if (req.url.host == HOST) (if (req.url.path?.startsWith("/start/") == true) assets.shouldInterceptRequest(req.url) else WebResourceResponse("text/plain", "utf-8", 404, "Not found", null, null)) else null
+            return if (req.url.host == HOST) (if (req.url.path?.startsWith("/start/") == true) assets.shouldInterceptRequest(req.url) else WebResourceResponse("text/plain", "utf-8", 404, "Not found", null, null)) else null
+        }
 
         override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
             when (req.url.toString()) {
@@ -1012,7 +1033,8 @@ class MainActivity : Activity() {
     fun installApk() {
         if (updater.pendingApk == 0) return
         if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
-            // Android asks once: "Allow from this source".
+            // Android asks once: "Allow from this source". Back here, the install opens by itself (onResume).
+            installAfterAllow = true
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             return
         }

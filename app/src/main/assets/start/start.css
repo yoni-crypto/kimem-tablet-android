@@ -54,6 +54,15 @@ input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-col
 .btn:active { opacity: 0.85; }
 .btn[disabled] { opacity: 0.4; }
 .btn.wide { width: 100%; margin-top: 8px; }
+/* "Make this the Main" on the small app: the full app coming down. */
+.progress { margin: 4px 0 12px; }
+.progress .track { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.progress .track span { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width 0.3s ease; }
+.progress .track.wait span { width: 30%; animation: slide 1.2s ease-in-out infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+.progress .ptext { display: flex; justify-content: space-between; gap: 12px; margin: 8px 0 0; font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.progress .ptext b { font-weight: 600; color: var(--ink); }
+.progress .pnote { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
 .facts { margin: 0 0 8px; padding-left: 18px; display: grid; gap: 8px; color: var(--ink-2); font-size: 14px; }
 .err { margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--bad-soft); color: var(--bad); font-size: 13.5px; }
 [hidden] { display: none !important; }
