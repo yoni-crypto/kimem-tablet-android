@@ -5,6 +5,12 @@
 
 const T = {
   am: {
+    "Check for updates": "ዝማኔ ፈልግ",
+    "Checking…": "በመፈለግ ላይ…",
+    "Downloading the update: {done} of {total} MB": "ዝማኔውን በማውረድ ላይ፦ ከ{total} ሜባ {done}",
+    "Kimem is up to date.": "ቅመም የቅርብ ጊዜው ነው።",
+    "Can't reach kimem.app. Check the internet and try again.": "kimem.app ማግኘት አልተቻለም። ኢንተርኔቱን አረጋግጠው እንደገና ይሞክሩ።",
+    "The update didn't download. Try again.": "ዝማኔው አልወረደም። እንደገና ይሞክሩ።",
     "Connection lost. Trying again…": "ግንኙነቱ ተቋርጧል። እንደገና በመሞከር ላይ…",
     "First it downloads Kimem for the Main (about 53 MB, once). Best on Wi-Fi.": "መጀመሪያ ለዋናው ቅመምን ያወርዳል (53 ሜባ ገደማ፣ አንድ ጊዜ)። በዋይፋይ ቢሆን ይመረጣል።",
     "Downloading the full Kimem app": "ሙሉውን የቅመም መተግበሪያ በማውረድ ላይ",
@@ -52,6 +58,12 @@ const T = {
     "this device's Kimem": "የዚህ መሣሪያ ቅመም",
   },
   om: {
+    "Check for updates": "Haaromsa barbaadi",
+    "Checking…": "Barbaadaa jira…",
+    "Downloading the update: {done} of {total} MB": "Haaromsa buusaa jira: MB {total} keessaa {done}",
+    "Kimem is up to date.": "Kimem kan haaraadha.",
+    "Can't reach kimem.app. Check the internet and try again.": "kimem.app argachuun hin danda'amne. Interneetii mirkaneessiitii irra deebi'ii yaali.",
+    "The update didn't download. Try again.": "Haaromsi hin buune. Irra deebi'ii yaali.",
     "Connection lost. Trying again…": "Walqunnaminni citeera. Irra deebi'ee yaalaa jira…",
     "First it downloads Kimem for the Main (about 53 MB, once). Best on Wi-Fi.": "Jalqaba Kimem Ijoof ni buusa (gara 53 MB, al tokko). Wi-Fi irratti wayya.",
     "Downloading the full Kimem app": "Appii Kimem guutuu buusaa jira",
@@ -99,6 +111,12 @@ const T = {
     "this device's Kimem": "Kimem meeshaa kanaa",
   },
   ti: {
+    "Check for updates": "ሓድሽ ስሪት ድለ",
+    "Checking…": "ይደሊ ኣሎ…",
+    "Downloading the update: {done} of {total} MB": "ሓድሽ ስሪት ይወርድ ኣሎ፦ ካብ {total} ሜባ {done}",
+    "Kimem is up to date.": "ቅመም ሓድሽ እዩ።",
+    "Can't reach kimem.app. Check the internet and try again.": "kimem.app ክርከብ ኣይከኣለን። ኢንተርነት ኣረጋግጹ እሞ ደጊምኩም ፈትኑ።",
+    "The update didn't download. Try again.": "ሓድሽ ስሪት ኣይወረደን። ደጊምኩም ፈትኑ።",
     "Connection lost. Trying again…": "ርክብ ተቋሪጹ። እንደገና ይፍትን ኣሎ…",
     "First it downloads Kimem for the Main (about 53 MB, once). Best on Wi-Fi.": "መጀመርታ ንቀንዲ ቅመም የውርድ (ኣስታት 53 ሜባ፣ ሓንሳብ)። ብዋይፋይ ይሓይሽ።",
     "Downloading the full Kimem app": "ምሉእ ናይ ቅመም መተግበሪ ይወርድ ኣሎ",
@@ -157,6 +175,7 @@ if (native && !("canMain" in info)) {
     Object.assign(info, JSON.parse(native.info()));
     canMain();
     wifi();
+    updateRow();
   }, 300);
 }
 
@@ -295,6 +314,21 @@ window.__shell = (raw) => {
     }
     $("addr").value = m[2] ? `${m[1]}:${m[2]}` : m[1];
     join(m[1], m[2] || 3300, "", "");
+  } else if (e.t === "update") {
+    const msg = $("upd-msg");
+    const go = $("upd-go");
+    go.disabled = e.state === "checking" || e.state === "downloading";
+    const mb = (n) => (n / 1e6).toFixed(1);
+    if (e.state === "checking") msg.textContent = t("Checking…");
+    else if (e.state === "downloading") {
+      const total = Number(e.total) || 0;
+      if (total < 0) msg.textContent = t("Connection lost. Trying again…");
+      else if (total) msg.textContent = `${t("Downloading the update: {done} of {total} MB", { done: mb(Number(e.done) || 0), total: mb(total) })} (${Math.floor(((Number(e.done) || 0) / total) * 100)}%)`;
+      else msg.textContent = t("Starting…");
+    } else if (e.state === "latest") msg.textContent = t("Kimem is up to date.");
+    else if (e.state === "ready") msg.textContent = t("Downloaded. Android now asks to install it: tap Install, then Open.");
+    else if (e.state === "offline") msg.textContent = t("Can't reach kimem.app. Check the internet and try again.");
+    else msg.textContent = t("The update didn't download. Try again.");
   } else if (e.t === "full") {
     // The small app on a device being made the Main: the full app coming down, with a real bar.
     const box = $("full");
@@ -375,3 +409,11 @@ $("by-address").onsubmit = (e) => {
 paint();
 // "Can't reach the Main" opens straight on finding it (Back shows the choices and "Back to …").
 show(location.hash === "#join" || new URLSearchParams(location.search).get("go") === "join" ? "join" : "choose");
+
+// The app's version and "Check for updates" (the app also updates by itself overnight on Wi-Fi).
+function updateRow() {
+  $("ver").textContent = info.version ? `Kimem ${info.version}` : "";
+  $("upd-go").hidden = !native?.checkUpdate;
+}
+updateRow();
+$("upd-go").addEventListener("click", () => native?.checkUpdate?.());

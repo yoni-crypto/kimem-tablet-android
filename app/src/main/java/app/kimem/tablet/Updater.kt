@@ -134,6 +134,41 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
         }.start()
     }
 
+    /**
+     * "Check for updates" tapped on the start page: someone is waiting, so now and over any connection
+     * (not only Wi-Fi while charging, every 6 hours). [progress] as in [fetchFull]; [done] gets "latest"
+     * (nothing newer), "ready" (downloaded and checked: install it), "offline" (kimem.app can't be reached)
+     * or "failed".
+     */
+    fun checkNow(progress: (Long, Long) -> Unit, done: (String) -> Unit) {
+        Thread {
+            val result = synchronized(this) {
+                runCatching {
+                    if (pendingApk > 0) return@runCatching "ready"
+                    val client = {
+                        val b = this.http.newBuilder().readTimeout(20, TimeUnit.SECONDS)
+                        Net.internet()?.let { n -> b.socketFactory(n.socketFactory) }
+                        b.build()
+                    }
+                    val kind = wanted()
+                    val m = runCatching { manifest(client(), kind) ?: (if (kind == "apk-lite") manifest(client(), "apk") else null) }
+                        .getOrElse { return@runCatching "offline" } ?: return@runCatching "failed"
+                    if (m.getInt("build") <= BuildConfig.VERSION_CODE) return@runCatching "latest"
+                    prefs.edit().putLong("checkedAt", System.currentTimeMillis()).apply()
+                    var got = false
+                    for (attempt in 1..8) {
+                        got = runCatching { download(client(), m, progress) }.getOrDefault(false)
+                        if (got || lastFailFinal) break
+                        progress(-1, -1)
+                        Thread.sleep(minOf(3_000L * attempt, 15_000L))
+                    }
+                    if (got) "ready" else "failed"
+                }.getOrElse { Log.i(TAG, "update now: ${it.message}"); "failed" }
+            }
+            done(result)
+        }.start()
+    }
+
     /** The last failure can't be fixed by trying again (a bad file, not a dropped connection). */
     @Volatile private var lastFailFinal = false
 

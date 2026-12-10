@@ -766,6 +766,11 @@ class MainActivity : Activity() {
         }
 
         @android.webkit.JavascriptInterface
+        fun checkUpdate() {
+            main.post { if (ok()) checkUpdateNow() }
+        }
+
+        @android.webkit.JavascriptInterface
         fun info(): String {
             if (!ok()) return "{}"
             val o = JSONObject()
@@ -901,6 +906,28 @@ class MainActivity : Activity() {
     private var fullBusy = false
     /** Waiting for Android's "Allow from this source" to come back, then installing by itself. */
     private var installAfterAllow = false
+
+    private var updateBusy = false
+
+    /** "Check for updates" on the start page: the answer and the download's progress on that page. */
+    private fun checkUpdateNow() {
+        if (updateBusy || fullBusy) return
+        updateBusy = true
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val say = { e: JSONObject -> if (current.startsWith(START_ORIGIN)) web.evaluateJavascript("window.__shell&&window.__shell(${JSONObject.quote(e.put("t", "update").toString())})", null) }
+        say(JSONObject().put("state", "checking"))
+        updater.checkNow(
+            { done, total -> main.post { say(JSONObject().put("state", "downloading").put("done", done).put("total", total)) } },
+            { result ->
+                main.post {
+                    updateBusy = false
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    say(JSONObject().put("state", result))
+                    if (result == "ready") installApk()
+                }
+            },
+        )
+    }
 
     private fun getFull() {
         if (fullBusy) return
