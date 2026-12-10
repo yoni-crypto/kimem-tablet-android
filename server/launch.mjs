@@ -125,6 +125,7 @@ async function download(query, headers = {}, file = path.join(HOME, "download.ta
       const out = fs.createWriteStream(file, { flags: res.status === 206 ? "a" : "w" });
       for await (const chunk of res.body) {
         state.got += chunk.length;
+        state.retrying = false;
         if (!out.write(chunk)) await new Promise((r) => out.once("drain", r));
       }
       await new Promise((r, j) => out.end((e) => (e ? j(e) : r())));
@@ -134,6 +135,7 @@ async function download(query, headers = {}, file = path.join(HOME, "download.ta
       if (e.code >= 400 && e.code < 500) throw e;
       if (tries > 40) throw e;
       say("download stopped, going on:", e.message);
+      state.retrying = true;
       await new Promise((r) => setTimeout(r, Math.min(2000 * (tries + 1), 30_000)));
     }
   }
@@ -264,51 +266,96 @@ async function install(code) {
 }
 
 function setupPage() {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  // The same look as the app's start page (assets/start): logo, Geist, the footer with the languages.
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Kimem</title><style>
-:root{--bg:#FAFAF8;--ink:#18181B;--ink2:#52525B;--line:#E4E4E7;--bad:#B42318}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Noto Sans Ethiopic",sans-serif}
-main{max-width:420px;margin:0 auto;padding:48px 20px}
-h1{font-size:22px;font-weight:600;margin:0 0 8px}p{color:var(--ink2);margin:0 0 20px}
-.langs{display:flex;gap:4px;margin-bottom:32px}.langs button{border:0;background:none;padding:6px 10px;border-radius:8px;color:var(--ink2);font:inherit;font-size:13px}
-.langs button[aria-pressed=true]{background:#EFEFEC;color:var(--ink)}
-input{width:100%;height:56px;border:1px solid var(--line);border-radius:12px;background:#fff;font:600 28px/1 ui-monospace,monospace;letter-spacing:.3em;text-align:center}
-input:focus{outline:2px solid var(--ink);outline-offset:1px}
-.go{margin-top:12px;width:100%;height:52px;border:0;border-radius:12px;background:var(--ink);color:#fff;font:inherit;font-weight:600}
-.go:disabled{opacity:.4}.bad{color:var(--bad);margin-top:12px}
-.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:var(--ink);width:0}
-</style></head><body><main>
-<div class="langs" id="langs"></div>
+@font-face{font-family:Geist;src:url(/__kimem/look/geist-latin.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"Noto Ethiopic";src:url(/__kimem/look/noto-ethiopic.woff2) format("woff2");font-weight:100 900;font-display:swap}
+:root{--surface:#fff;--surface-2:#f4f3f0;--ink:#181816;--ink-2:#3b3a36;--muted:#6f6d67;--faint:#9c9a93;--line:#e7e5e0;--line-strong:#d6d3cc;--accent:#1f6f54;--bad:#c03a1e;--bad-soft:#fbe7e1}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:#fff;color:var(--ink)}
+body{font:15px/1.45 Geist,"Noto Ethiopic",ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
+button,input{font:inherit;color:inherit}
+.top{display:flex;align-items:center;height:64px;padding:0 20px}
+.logo{display:inline-flex;align-items:flex-end;gap:3px;color:#14130f}.logo img{display:block;width:26px;height:auto}
+.logo .word{display:block;height:19px;width:auto;margin-bottom:2px;fill:currentColor}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+main{flex:1;width:100%;max-width:480px;margin:0 auto;padding:8px 16px 48px}
+h1{font-size:22px;line-height:1.25;letter-spacing:-.02em;margin:8px 0 4px;font-weight:600}
+.sub{color:var(--muted);margin:0 0 16px;font-size:14px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px}
+input{width:100%;height:56px;padding:0 12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);font-size:26px;font-weight:600;letter-spacing:.3em;text-align:center;font-variant-numeric:tabular-nums}
+input:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:transparent}
+.btn{width:100%;height:48px;margin-top:12px;border:0;border-radius:10px;background:var(--ink);color:#fff;font-weight:600}
+.btn:active{opacity:.85}.btn[disabled]{opacity:.4}
+.err{margin:12px 0 0;padding:10px 12px;border-radius:10px;background:var(--bad-soft);color:var(--bad);font-size:14px}
+.track{height:8px;border-radius:99px;background:var(--surface-2);overflow:hidden}
+.track i{display:block;height:100%;width:0;background:var(--accent);border-radius:99px;transition:width .3s ease}
+.track.wait i{width:30%;animation:slide 1.2s ease-in-out infinite}
+@keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(340%)}}
+.ptext{display:flex;justify-content:space-between;gap:12px;margin:8px 0 0;font-size:14px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.ptext b{font-weight:600;color:var(--ink)}
+.steps{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:8px;font-size:14px;color:var(--faint)}
+.steps li{display:flex;align-items:center;gap:10px}
+.steps li::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--line-strong)}
+.steps li.now{color:var(--ink)}.steps li.now::before{background:var(--accent);box-shadow:0 0 0 4px #e5f1ec}
+.steps li.done{color:var(--muted)}.steps li.done::before{background:var(--accent)}
+.hint{color:var(--muted);font-size:13.5px;margin:16px 2px 0}
+.foot{display:flex;flex-wrap:wrap;justify-content:center;column-gap:16px;padding:0 20px 24px;font-size:13px;color:var(--faint)}
+.foot>span,.foot a{padding:8px 0}.foot a{color:inherit;text-decoration:none}
+.langs{display:flex;flex-wrap:wrap;justify-content:center;column-gap:12px}
+.langs button{border:0;background:none;padding:8px 0;font-size:13px;color:var(--faint)}
+.langs button[aria-pressed=true]{color:var(--ink);font-weight:500}
+</style></head><body>
+<header class="top"><span class="logo"><img src="/__kimem/look/kimem-mark.webp" alt=""><span class="sr">Kimem</span>__WORD__</span></header>
+<main>
 <h1 data-t="title"></h1>
-<div id="code"><p data-t="ask"></p>
-<form id="f"><input id="c" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>
-<button class="go" id="go" data-t="start"></button></form><p class="bad" id="err" hidden></p></div>
-<div id="busy" hidden><p id="msg"></p><div class="bar"><i id="bar"></i></div></div>
-</main><script>
-const T={en:{title:"Kimem on this tablet",ask:"Enter the 6-digit code from kimem.app: Settings, Kimem Box. The internet is needed this once.",start:"Start",download:"Downloading Kimem",unpack:"Unpacking",begin:"Starting Kimem",code:"That code didn't work. Make a new one on kimem.app.",tries:"Too many tries. Wait 10 minutes.",net:"No internet. Connect this tablet to the internet for this first setup.",other:"Something went wrong. Try again."},
-am:{title:"Kimem በዚህ ታብሌት ላይ",ask:"ከkimem.app፣ ቅንብሮች፣ Kimem Box ላይ ያለውን ባለ 6 አሃዝ ኮድ ያስገቡ። ኢንተርኔት የሚያስፈልገው ለዚህ ጊዜ ብቻ ነው።",start:"ጀምር",download:"Kimem በመውረድ ላይ",unpack:"በመክፈት ላይ",begin:"Kimem በመጀመር ላይ",code:"ኮዱ አልሰራም። በkimem.app ላይ አዲስ ኮድ ይስሩ።",tries:"ብዙ ሙከራ ሆኗል። 10 ደቂቃ ይጠብቁ።",net:"ኢንተርኔት የለም። ለዚህ የመጀመሪያ ዝግጅት ታብሌቱን ከኢንተርኔት ጋር ያገናኙ።",other:"ችግር ተፈጥሯል። እንደገና ይሞክሩ።"},
-om:{title:"Kimem tablet kana irratti",ask:"Koodii lakkoofsa 6 kimem.app irraa galchaa: Qindaa'ina, Kimem Box. Interneetiin yeroo kana qofa barbaachisa.",start:"Jalqabi",download:"Kimem buufamaa jira",unpack:"Banamaa jira",begin:"Kimem jalqabamaa jira",code:"Koodiin kun hin hojjenne. kimem.app irratti haaraa uumaa.",tries:"Yaaliin baay'ateera. Daqiiqaa 10 eegaa.",net:"Interneetiin hin jiru. Qophii jalqabaa kanaaf tablet kana interneetitti walqabsiisaa.",other:"Rakkoon uumame. Irra deebi'aa yaalaa."},
-ti:{title:"Kimem ኣብዚ ታብሌት",ask:"ካብ kimem.app፣ ቅጥዕታት፣ Kimem Box ዘሎ 6 ኣሃዛት ዘለዎ ኮድ ኣእትዉ። ኢንተርነት ዘድሊ ነዚ ሕጂ ጥራይ እዩ።",start:"ጀምር",download:"Kimem ይወርድ ኣሎ",unpack:"ይኽፈት ኣሎ",begin:"Kimem ይጅምር ኣሎ",code:"እቲ ኮድ ኣይሰርሐን። ኣብ kimem.app ሓድሽ ስርሑ።",tries:"ብዙሕ ፈተነ ኮይኑ። 10 ደቒቕ ተጸበዩ።",net:"ኢንተርነት የለን። ነዚ ቀዳማይ ምድላው ነዚ ታብሌት ምስ ኢንተርነት ኣራኽብዎ።",other:"ጸገም ተፈጢሩ። ደጊምኩም ፈትኑ።"}};
+<div id="code"><p class="sub" data-t="ask"></p>
+<form class="panel" id="f"><input id="c" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required aria-label="Code">
+<button class="btn" id="go" data-t="start"></button><p class="err" id="err" hidden></p></form></div>
+<div id="busy" hidden><p class="sub" data-t="once"></p>
+<div class="panel"><div class="track" id="track"><i id="bar"></i></div><p class="ptext"><span id="msg"></span><b id="pct"></b></p>
+<ul class="steps"><li id="s1" data-t="s1"></li><li id="s2" data-t="s2"></li><li id="s3" data-t="s3"></li></ul></div>
+<p class="hint" data-t="keep"></p></div>
+</main>
+<footer class="foot"><span>© 2026 Kimem</span><a href="https://kimem.app/privacy" data-t="privacy"></a><a href="https://kimem.app/terms" data-t="terms"></a><span class="langs" id="langs"></span></footer>
+<script>
+const T={en:{lost:"Connection lost. Trying again…",title:"Setting up the Main",ask:"Enter the 6-digit code from kimem.app: Settings, Kimem Box. The internet is needed this once.",start:"Start",once:"Kimem is coming onto this device. This happens once.",s1:"Downloading Kimem",s2:"Unpacking",s3:"Starting Kimem",of:"{a} of {b} MB",wait:"Connecting…",keep:"Keep Kimem open and the device on charge. If the internet drops, it carries on by itself.",code:"That code didn't work. Make a new one on kimem.app.",tries:"Too many tries. Wait 10 minutes.",net:"No internet. Connect this device to the internet for this first setup.",other:"Something went wrong. Try again.",privacy:"Privacy",terms:"Terms"},
+am:{lost:"ግንኙነቱ ተቋርጧል። እንደገና በመሞከር ላይ…",title:"ዋናውን በማዘጋጀት ላይ",ask:"ከkimem.app፣ ቅንብሮች፣ Kimem Box ላይ ያለውን ባለ 6 አሃዝ ኮድ ያስገቡ። ኢንተርኔት የሚያስፈልገው ለዚህ ጊዜ ብቻ ነው።",start:"ጀምር",once:"ቅመም ወደዚህ መሣሪያ እየገባ ነው። ይህ አንድ ጊዜ ብቻ ነው።",s1:"ቅመምን በማውረድ ላይ",s2:"በመክፈት ላይ",s3:"ቅመምን በመጀመር ላይ",of:"ከ{b} ሜባ {a}",wait:"በመገናኘት ላይ…",keep:"ቅመምን ክፍት ያድርጉ፣ መሣሪያውም ቻርጅ ላይ ይሁን። ኢንተርኔቱ ቢቋረጥ በራሱ ይቀጥላል።",code:"ኮዱ አልሰራም። በkimem.app ላይ አዲስ ኮድ ይስሩ።",tries:"ብዙ ሙከራ ሆኗል። 10 ደቂቃ ይጠብቁ።",net:"ኢንተርኔት የለም። ለዚህ የመጀመሪያ ዝግጅት መሣሪያውን ከኢንተርኔት ጋር ያገናኙ።",other:"ችግር ተፈጥሯል። እንደገና ይሞክሩ።",privacy:"ግላዊነት",terms:"ውሎች"},
+om:{lost:"Walqunnaminni citeera. Irra deebi'ee yaalaa jira…",title:"Ijoo qopheessaa jira",ask:"Koodii lakkoofsa 6 kimem.app irraa galchaa: Qindaa'ina, Kimem Box. Interneetiin yeroo kana qofa barbaachisa.",start:"Jalqabi",once:"Kimem meeshaa kana irratti galaa jira. Kun al tokko qofa.",s1:"Kimem buusaa jira",s2:"Banaa jira",s3:"Kimem jalqabaa jira",of:"MB {b} keessaa {a}",wait:"Walqunnamaa jira…",keep:"Kimem banaa dhiisaa, meeshaan chaarjii irra haa jiraatu. Interneetiin yoo citee ofumaan itti fufa.",code:"Koodiin kun hin hojjenne. kimem.app irratti haaraa uumaa.",tries:"Yaaliin baay'ateera. Daqiiqaa 10 eegaa.",net:"Interneetiin hin jiru. Qophii jalqabaa kanaaf meeshaa kana interneetitti walqabsiisaa.",other:"Rakkoon uumame. Irra deebi'aa yaalaa.",privacy:"Dhuunfaa",terms:"Haalota"},
+ti:{lost:"ርክብ ተቋሪጹ። እንደገና ይፍትን ኣሎ…",title:"ቀንዲ ይዳሎ ኣሎ",ask:"ካብ kimem.app፣ ቅጥዕታት፣ Kimem Box ዘሎ 6 ኣሃዛት ዘለዎ ኮድ ኣእትዉ። ኢንተርነት ዘድሊ ነዚ ሕጂ ጥራይ እዩ።",start:"ጀምር",once:"ቅመም ናብዚ መሳርሒ ይኣቱ ኣሎ። እዚ ሓንሳብ ጥራይ እዩ።",s1:"ቅመም ይወርድ ኣሎ",s2:"ይኽፈት ኣሎ",s3:"ቅመም ይጅምር ኣሎ",of:"ካብ {b} ሜባ {a}",wait:"ይራኸብ ኣሎ…",keep:"ቅመም ክፉት ግደፉ፣ መሳርሒውን ኣብ ቻርጅ ይኹን። ኢንተርነት እንተ ተቋሪጹ ባዕሉ ይቕጽል።",code:"እቲ ኮድ ኣይሰርሐን። ኣብ kimem.app ሓድሽ ስርሑ።",tries:"ብዙሕ ፈተነ ኮይኑ። 10 ደቒቕ ተጸበዩ።",net:"ኢንተርነት የለን። ነዚ ቀዳማይ ምድላው ነዚ መሳርሒ ምስ ኢንተርነት ኣራኽብዎ።",other:"ጸገም ተፈጢሩ። ደጊምኩም ፈትኑ።",privacy:"ብሕትነት",terms:"ውዕላት"}};
 const N={en:"English",am:"አማርኛ",om:"Oromoo",ti:"ትግርኛ"};
-let L=localStorage.getItem("kimem.lang")||(navigator.language||"en").slice(0,2);if(!T[L])L="en";
-const $=(i)=>document.getElementById(i);
+let L=localStorage.getItem("kimem.lang")||(document.cookie.match(/kimem-lang=(\w+)/)||[])[1]||(navigator.language||"en").slice(0,2);if(!T[L])L="en";
+const $=(i)=>document.getElementById(i);let last=null;
 function lang(l){L=l;try{localStorage.setItem("kimem.lang",l)}catch(e){}document.documentElement.lang=l;
 document.querySelectorAll("[data-t]").forEach(e=>e.textContent=T[L][e.dataset.t]);
-$("langs").innerHTML=Object.keys(N).map(k=>'<button type="button" aria-pressed="'+(k===L)+'" data-l="'+k+'">'+N[k]+'</button>').join("");}
-$("langs").onclick=(e)=>{const l=e.target.dataset&&e.target.dataset.l;if(l)lang(l)};lang(L);
+$("langs").innerHTML=Object.keys(N).map(k=>'<button type="button" aria-pressed="'+(k===L)+'" data-l="'+k+'">'+N[k]+'</button>').join("");if(last)draw(last);}
+$("langs").onclick=(e)=>{const l=e.target.dataset&&e.target.dataset.l;if(l)lang(l)};
 $("f").onsubmit=async(e)=>{e.preventDefault();$("go").disabled=true;
 await fetch("/__kimem/setup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:$("c").value})}).catch(()=>{});poll();};
-async function poll(){let s;try{s=await (await fetch("/__kimem/state")).json()}catch(e){s=null}
-if(!s||s.step==="start"||s.step==="ready"){$("code").hidden=true;$("busy").hidden=false;$("msg").textContent=T[L].begin;$("bar").style.width="100%";
-const ok=await fetch("/box",{cache:"no-store"}).then(r=>r.ok&&!r.headers.get("x-kimem-setup")).catch(()=>false);if(ok){location.replace("/");return}setTimeout(poll,1500);return}
+const mb=(n)=>(n/1e6).toFixed(1);
+function steps(n){["s1","s2","s3"].forEach((id,i)=>{$(id).className=i+1<n?"done":i+1===n?"now":""})}
+function draw(s){last=s;
 if(s.step==="code"){$("code").hidden=false;$("busy").hidden=true;$("go").disabled=false;$("err").hidden=!s.error;if(s.error)$("err").textContent=T[L][s.error]||T[L].other;return}
-$("code").hidden=true;$("busy").hidden=false;$("msg").textContent=s.step==="unpack"?T[L].unpack:T[L].download+(s.total?" "+Math.floor(100*s.got/s.total)+"%":"");
-$("bar").style.width=(s.step==="unpack"?100:s.total?100*s.got/s.total:5)+"%";setTimeout(poll,700)}
-poll();
-</script></body></html>`;
+$("code").hidden=true;$("busy").hidden=false;
+const dl=s.step==="download",n=dl?1:s.step==="unpack"?2:3,known=dl&&s.total>0;steps(n);
+$("track").classList.toggle("wait",dl?!known:n===3);
+$("bar").style.width=dl?(known?(100*s.got/s.total).toFixed(1)+"%":""):n===2?"100%":"";
+$("msg").textContent=dl&&s.retrying?T[L].lost:dl?(known?T[L].of.replace("{a}",mb(s.got)).replace("{b}",mb(s.total)):T[L].wait):T[L]["s"+n]+"…";
+$("pct").textContent=known?Math.floor(100*s.got/s.total)+"%":"";}
+async function poll(){let s;try{s=await (await fetch("/__kimem/state")).json()}catch(e){s=null}
+if(!s||s.step==="start"||s.step==="ready"){draw({step:"start"});
+const ok=await fetch("/box",{cache:"no-store"}).then(r=>r.ok&&!r.headers.get("x-kimem-setup")).catch(()=>false);if(ok){location.replace("/");return}setTimeout(poll,1500);return}
+draw(s);setTimeout(poll,s.step==="code"?3000:700)}
+lang(L);poll();
+</script></body></html>`.replace("__WORD__", WORD);
 }
 
-/** The setup page until Kimem is installed; resolves with the app's folder. */
+const WORD = `<svg class="word" viewBox="0 0 23 7" shape-rendering="crispEdges" aria-hidden="true"><rect x="0" y="0" width="1" height="1"/><rect x="0" y="2" width="1" height="1"/><rect x="3" y="2" width="1" height="1"/><rect x="4" y="2" width="1" height="1"/><rect x="6" y="2" width="1" height="1"/><rect x="7" y="2" width="1" height="1"/><rect x="11" y="2" width="1" height="1"/><rect x="12" y="2" width="1" height="1"/><rect x="13" y="2" width="1" height="1"/><rect x="17" y="2" width="1" height="1"/><rect x="18" y="2" width="1" height="1"/><rect x="20" y="2" width="1" height="1"/><rect x="21" y="2" width="1" height="1"/><rect x="0" y="3" width="1" height="1"/><rect x="2" y="3" width="1" height="1"/><rect x="5" y="3" width="1" height="1"/><rect x="8" y="3" width="1" height="1"/><rect x="10" y="3" width="1" height="1"/><rect x="14" y="3" width="1" height="1"/><rect x="16" y="3" width="1" height="1"/><rect x="19" y="3" width="1" height="1"/><rect x="22" y="3" width="1" height="1"/><rect x="0" y="4" width="1" height="1"/><rect x="2" y="4" width="1" height="1"/><rect x="5" y="4" width="1" height="1"/><rect x="8" y="4" width="1" height="1"/><rect x="10" y="4" width="1" height="1"/><rect x="11" y="4" width="1" height="1"/><rect x="12" y="4" width="1" height="1"/><rect x="13" y="4" width="1" height="1"/><rect x="16" y="4" width="1" height="1"/><rect x="19" y="4" width="1" height="1"/><rect x="22" y="4" width="1" height="1"/><rect x="0" y="5" width="1" height="1"/><rect x="2" y="5" width="1" height="1"/><rect x="5" y="5" width="1" height="1"/><rect x="8" y="5" width="1" height="1"/><rect x="10" y="5" width="1" height="1"/><rect x="16" y="5" width="1" height="1"/><rect x="19" y="5" width="1" height="1"/><rect x="22" y="5" width="1" height="1"/><rect x="0" y="6" width="1" height="1"/><rect x="2" y="6" width="1" height="1"/><rect x="5" y="6" width="1" height="1"/><rect x="8" y="6" width="1" height="1"/><rect x="11" y="6" width="1" height="1"/><rect x="12" y="6" width="1" height="1"/><rect x="13" y="6" width="1" height="1"/><rect x="16" y="6" width="1" height="1"/><rect x="19" y="6" width="1" height="1"/><rect x="22" y="6" width="1" height="1"/></svg>`;
+
+const LOOK = path.join(path.dirname(new URL(import.meta.url).pathname), "look");
+const LOOK_TYPES = { ".webp": "image/webp", ".woff2": "font/woff2" };
+
 function setup() {
   return new Promise((resolve) => {
     let running = false;
@@ -316,6 +363,18 @@ function setup() {
       res.setHeader("Cache-Control", "no-store");
       res.setHeader("X-Kimem-Setup", "1");
       if (req.url === "/__kimem/state") return res.end(JSON.stringify(state));
+      // The setup page's logo and fonts (server/look).
+      if (req.url?.startsWith("/__kimem/look/")) {
+        const name = path.basename(req.url.slice(14));
+        const type = LOOK_TYPES[path.extname(name)];
+        if (!type) return (res.statusCode = 404), res.end();
+        return fs.readFile(path.join(LOOK, name), (err, data) => {
+          if (err) return (res.statusCode = 404), res.end();
+          res.setHeader("Content-Type", type);
+          res.setHeader("Cache-Control", "max-age=86400");
+          res.end(data);
+        });
+      }
       if (req.url === "/__kimem/setup" && req.method === "POST") {
         let body = "";
         for await (const c of req) body += c;
