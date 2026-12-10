@@ -82,7 +82,7 @@ class MainActivity : Activity() {
         Net.init(this)
         watchNetwork()
         discovery = Discovery(this, ::onDiscovery)
-        updater = Updater(this) { main.post { updateReady = true; showBar() } }
+        updater = Updater(this) { main.post { if (!fullBusy) { updateReady = true; showBar() } } }
 
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         web = WebView(this).apply {
@@ -1036,8 +1036,10 @@ class MainActivity : Activity() {
     fun installApk() {
         if (updater.pendingApk == 0) return
         if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
-            // Android asks once: "Allow from this source". Back here, the install opens by itself (onResume).
+            // Android asks once: "Allow from this source". Some phones (Samsung) open the whole list, so
+            // say what to do first. Back here, the install opens by itself (onResume).
             installAfterAllow = true
+            android.widget.Toast.makeText(this, s("Turn on Kimem here, then come back."), android.widget.Toast.LENGTH_LONG).show()
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             return
         }
@@ -1171,6 +1173,7 @@ class MainActivity : Activity() {
                 "The Main isn't answering. Searching for it… If the Wi-Fi is down, join the Main's hotspot. Tap to change." to "ዋናው መልስ አይሰጥም። እየፈለግነው ነው… ዋይፋዩ ከጠፋ የዋናውን ሆትስፖት ይቀላቀሉ። ለመቀየር ይንኩ።",
                 "No Wi-Fi: the other devices can't reach this Main. Tap to turn on its hotspot." to "ዋይፋይ የለም፤ ሌሎቹ መሣሪያዎች ይህን ዋና ማግኘት አይችሉም። ሆትስፖቱን ለማብራት ይንኩ።",
                 "Kimem on this device is starting again…" to "በዚህ መሣሪያ ያለው ቅመም እንደገና እየጀመረ ነው…",
+                "Turn on Kimem here, then come back." to "እዚህ ቅመምን ያብሩ፣ ከዚያ ይመለሱ።",
                 "A Kimem update is ready. Tap to install." to "አዲስ የቅመም ማሻሻያ ዝግጁ ነው። ለመጫን ይንኩ።",
             ),
             "om" to mapOf(
@@ -1193,6 +1196,7 @@ class MainActivity : Activity() {
                 "The Main isn't answering. Searching for it… If the Wi-Fi is down, join the Main's hotspot. Tap to change." to "Isni Ijoo deebii hin kennu. Barbaadaa jirra… Wi-Fi'n yoo bade, hotspot Isa Ijoo itti makamaa. Jijjiiruuf tuqi.",
                 "No Wi-Fi: the other devices can't reach this Main. Tap to turn on its hotspot." to "Wi-Fi hin jiru: meeshaaleen biroo Isa Ijoo kana argachuu hin danda'an. Hotspot isaa banuuf tuqi.",
                 "Kimem on this device is starting again…" to "Kimem meeshaa kana irra jiru irra deebi'ee jalqabaa jira…",
+                "Turn on Kimem here, then come back." to "Asitti Kimem banaa, achiis deebi'aa.",
                 "A Kimem update is ready. Tap to install." to "Fooyya'iinsi Kimem qophaa'eera. Fe'uuf tuqi.",
             ),
             "ti" to mapOf(
@@ -1215,6 +1219,7 @@ class MainActivity : Activity() {
                 "The Main isn't answering. Searching for it… If the Wi-Fi is down, join the Main's hotspot. Tap to change." to "እቲ ቀንዲ መልሲ ኣይህብን። ንደልዮ ኣለና… ዋይፋይ እንተጠፊኡ ምስ ሆትስፖት እቲ ቀንዲ ተራኸቡ። ንምቕያር ጠውቑ።",
                 "No Wi-Fi: the other devices can't reach this Main. Tap to turn on its hotspot." to "ዋይፋይ የለን፤ ካልኦት መሳርሒታት ነዚ ቀንዲ ክረኽብዎ ኣይክእሉን። ሆትስፖቱ ንምውላዕ ጠውቑ።",
                 "Kimem on this device is starting again…" to "ኣብዚ መሳርሒ ዘሎ ቅመም እንደገና ይጅምር ኣሎ…",
+                "Turn on Kimem here, then come back." to "ኣብዚ ቅመም ኣብርሁ፣ ድሕሪኡ ተመለሱ።",
                 "A Kimem update is ready. Tap to install." to "ሓድሽ ምምሕያሽ ቅመም ድሉው እዩ። ንምጽዓን ጠውቑ።",
             ),
         )
