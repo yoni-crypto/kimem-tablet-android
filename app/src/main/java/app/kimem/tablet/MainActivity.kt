@@ -308,6 +308,8 @@ class MainActivity : Activity() {
         origin = BuildConfig.CLOUD
         keepAwake(tablet())
         open("${BuildConfig.CLOUD}/app")
+        // Watched like the Main: before 1.49 nothing did, and a page lost to a Wi-Fi switch stayed a spinner.
+        startHealth()
     }
 
     /** Opens one of Kimem's pages, in the language picked on the start page unless Kimem already has one. */
@@ -426,12 +428,11 @@ class MainActivity : Activity() {
                 lost = false
                 discovery.look(false)
                 hideBar()
-                // The page may have failed while the Main was away: load it again where it was.
-                if (pageFailed) {
-                    pageFailed = false
-                    origin?.let { web.loadUrl(lastGood ?: "$it/app") }
-                }
             }
+            // The page failed while the connection was away, even for a moment: load it again where it
+            // was. (Before 1.49 only after two missed checks, so a Wi-Fi switch of a few seconds left
+            // the spinner up until the app was closed.)
+            if (pageFailed) reloadPage()
             return
         }
         misses++
@@ -444,6 +445,28 @@ class MainActivity : Activity() {
     }
 
     private var pageFailed = false
+
+    /** The page again, where it was. */
+    private fun reloadPage() {
+        val o = origin ?: return
+        // Not in a tight loop when the place answers but the page keeps failing: the next check tries again.
+        val now = System.currentTimeMillis()
+        if (now - lastReload < 3000) return
+        lastReload = now
+        pageFailed = false
+        web.loadUrl(lastGood ?: "$o/app")
+    }
+
+    private var lastReload = 0L
+
+    /** "Try again" (the waiting screen's button, the bar): now, not at the next check. */
+    private fun retryNow() {
+        if (origin == null) return openChosen()
+        if (mode == "join") discovery.look(true)
+        reloadPage()
+        if (health == null) startHealth()
+        checkNow()
+    }
     /** Discovery heard the Main on this Wi-Fi but could never reach it (the router keeps devices apart). */
     private var apart = false
     /** The Main has no Wi-Fi and no hotspot: nobody can reach it. */
@@ -500,10 +523,11 @@ class MainActivity : Activity() {
         val (text, fg, bg) = when {
             n != null && !lost -> Triple(s(n.first), INK, ACCENT_SOFT)
             lost && mode == "main" -> Triple(s("Kimem on this device is starting again…"), INK, WARN_SOFT)
+            lost && mode == "cloud" && !offWifi() -> Triple(s("No internet. Kimem opens again by itself when it's back. Tap to try now."), BAD, BAD_SOFT)
             lost && mode == "join" && apart && !offWifi() -> Triple(s("This Wi-Fi keeps devices apart, so the Main can't be reached on it. Tap here and join the Main's hotspot."), BAD, BAD_SOFT)
             lost && mode == "join" && origin == BuildConfig.CLOUD && !offWifi() -> Triple(s("No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot."), BAD, BAD_SOFT)
             lost && offWifi() -> Triple(s("This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot."), BAD, BAD_SOFT)
-            lost -> Triple(s("Can't reach the Main. Looking for it on this Wi-Fi… Tap to find it or scan its QR code."), BAD, BAD_SOFT)
+            lost -> Triple(s("Can't reach the Main. Looking for it… Tap to try now."), BAD, BAD_SOFT)
             noLan && mode == "main" -> Triple(s("No Wi-Fi: the other devices can't reach this Main. Tap to turn on its hotspot."), INK, WARN_SOFT)
             updateReady -> Triple(s("A Kimem update is ready. Tap to install."), ACCENT, ACCENT_SOFT)
             else -> return hideBar()
@@ -524,10 +548,13 @@ class MainActivity : Activity() {
 
     private fun barTapped() {
         when {
-            lost && mode == "join" && (offWifi() || apart) -> openWifi()
-            lost && mode == "join" -> openStart(resume = true, go = "join")
+            lost && mode != "main" && (offWifi() || apart) -> openWifi()
+            // Try again now, on the spot. (Before 1.49 this opened "Find the Main", one more searching
+            // screen staff didn't know how to leave.) Finding a Main at a new address is automatic.
+            lost && mode != "main" -> { bar.text = s("Trying again…"); retryNow() }
             noLan && mode == "main" -> openHotspot()
             updateReady && !lost -> installApk()
+            pageFailed -> retryNow()
         }
     }
 
@@ -559,6 +586,28 @@ class MainActivity : Activity() {
 
     /** The bar's words, in the language the device is set to (the pages have their own). */
     private fun s(en: String): String = BAR[barLang()]?.get(en) ?: en
+
+    /**
+     * Shown instead of a page that couldn't load, until it answers again: what's going on, "Try again",
+     * and after 10 s the way to change how this device connects. Before 1.49 a bare spinner with no
+     * way out.
+     */
+    private fun waiting(): String {
+        val ethiopic = barLang() in listOf("am", "ti")
+        val font = if (ethiopic) "'Noto Sans Ethiopic',sans-serif" else "sans-serif"
+        fun h(x: String) = android.text.TextUtils.htmlEncode(s(x))
+        return "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><style>" +
+            "html,body{margin:0;height:100%;background:#fafaf8;color:#181816;font:16px/1.45 $font}" +
+            "main{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center}" +
+            ".s{width:22px;height:22px;border-radius:50%;border:2px solid #d6d3cc;border-top-color:#1f6f54;animation:s .8s linear infinite}" +
+            "@keyframes s{to{transform:rotate(360deg)}}p{margin:0;max-width:320px;color:#5c5a54}" +
+            "a.b{display:inline-block;min-width:180px;padding:13px 20px;border-radius:12px;background:#181816;color:#fff;text-decoration:none;font-weight:600}" +
+            "a.l{color:#5c5a54;font-size:14px;visibility:hidden}</style><main><div class=s></div>" +
+            "<p>${h("Connecting… This page opens by itself when the connection is back.")}</p>" +
+            "<a class=b href='$RETRY'>${h("Try again")}</a>" +
+            "<a class=l id=l href='$CHOOSE'>${h("Change how this device connects")}</a></main>" +
+            "<script>setTimeout(function(){document.getElementById('l').style.visibility='visible'},10000)</script>"
+    }
 
     private fun barLang(): String {
         val fromKimem = origin?.let { CookieManager.getInstance().getCookie(it) }
@@ -729,6 +778,10 @@ class MainActivity : Activity() {
             if (req.url.host == HOST) (if (req.url.path?.startsWith("/start/") == true) assets.shouldInterceptRequest(req.url) else WebResourceResponse("text/plain", "utf-8", 404, "Not found", null, null)) else null
 
         override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
+            when (req.url.toString()) {
+                RETRY -> { retryNow(); return true }
+                CHOOSE -> { confirmLeaveMain({ openStart(resume = true) }); return true }
+            }
             if (allowed(req.url)) return false
             // Kimem at an address on this restaurant's network (the Main's Wi-Fi address, e.g. kimem.app
             // handing staff over to the Main): stays in the app. On the Main itself it is this device, at
@@ -760,7 +813,7 @@ class MainActivity : Activity() {
                 view.evaluateJavascript("navigator.serviceWorker&&navigator.serviceWorker.getRegistrations().then(function(r){r.forEach(function(x){x.unregister()})}).catch(function(){})", null)
                 if (view.title?.startsWith("Offline") == true && origin != null) {
                     pageFailed = true
-                    view.loadDataWithBaseURL(null, WAITING, "text/html", "utf-8", null)
+                    view.loadDataWithBaseURL(null, waiting(), "text/html", "utf-8", null)
                     misses = 1
                     checkNow()
                     return
@@ -774,7 +827,7 @@ class MainActivity : Activity() {
             if (!req.isForMainFrame || origin == null) return
             pageFailed = true
             // Not Android's grey error page: Kimem's background with a spinner, the bar says what's going on.
-            main.post { view.loadDataWithBaseURL(null, WAITING, "text/html", "utf-8", null) }
+            main.post { view.loadDataWithBaseURL(null, waiting(), "text/html", "utf-8", null) }
             // Check at once rather than at the next beat.
             misses = 1
             main.post { if (origin != null) { val o = origin; Thread { val ok = get("$o/api/ready", 3000) != null; main.post { if (origin == o) healthResult(ok) } }.start() } }
@@ -959,10 +1012,9 @@ class MainActivity : Activity() {
         const val START = "${START_ORIGIN}index.html"
         private const val PICK = 42
 
-        /** Shown instead of a page that couldn't load, until the Main answers again. */
-        const val WAITING = "<!doctype html><meta name=viewport content='width=device-width'><style>html,body{margin:0;height:100%;background:#fafaf8}" +
-            "div{position:fixed;top:50%;left:50%;width:22px;height:22px;margin:-11px;border-radius:50%;border:2px solid #d6d3cc;border-top-color:#1f6f54;animation:s .8s linear infinite}" +
-            "@keyframes s{to{transform:rotate(360deg)}}</style><div></div>"
+        /** Links on the waiting screen, caught in shouldOverrideUrlLoading. */
+        const val RETRY = "kimem-app://retry"
+        const val CHOOSE = "kimem-app://choose"
 
         // kimem.app's colours (src/app/globals.css).
         val BG = Color.parseColor("#FAFAF8")
@@ -975,6 +1027,12 @@ class MainActivity : Activity() {
 
         private val BAR = mapOf(
             "am" to mapOf(
+                "No internet. Kimem opens again by itself when it's back. Tap to try now." to "ኢንተርኔት የለም። ሲመለስ ቅመም በራሱ እንደገና ይከፈታል። አሁን ለመሞከር ይንኩ።",
+                "Can't reach the Main. Looking for it… Tap to try now." to "ዋናውን ማግኘት አልተቻለም። እየፈለግነው ነው… አሁን ለመሞከር ይንኩ።",
+                "Trying again…" to "እንደገና እየሞከርን ነው…",
+                "Connecting… This page opens by itself when the connection is back." to "በመገናኘት ላይ… ግንኙነቱ ሲመለስ ይህ ገጽ በራሱ ይከፈታል።",
+                "Try again" to "እንደገና ሞክር",
+                "Change how this device connects" to "ይህ መሣሪያ እንዴት እንደሚገናኝ ቀይር",
                 "Stop the Main on this device?" to "በዚህ መሣሪያ ላይ ያለው ዋና ይቁም?",
                 "The other phones and tablets work through this device. If you change it, they stop working until a device is made the Main again." to "ሌሎቹ ስልኮችና ታብሌቶች የሚሠሩት በዚህ መሣሪያ በኩል ነው። ከቀየሩት አንድ መሣሪያ እንደገና ዋና እስኪሆን ድረስ መሥራት ያቆማሉ።",
                 "Keep it the Main" to "ዋና ሆኖ ይቆይ",
@@ -991,6 +1049,12 @@ class MainActivity : Activity() {
                 "A Kimem update is ready. Tap to install." to "አዲስ የቅመም ማሻሻያ ዝግጁ ነው። ለመጫን ይንኩ።",
             ),
             "om" to mapOf(
+                "No internet. Kimem opens again by itself when it's back. Tap to try now." to "Interneetiin hin jiru. Yommuu deebi'u Kimem ofumaan ni banama. Amma yaaluuf tuqi.",
+                "Can't reach the Main. Looking for it… Tap to try now." to "Isa Ijoo argachuun hin danda'amne. Barbaadaa jirra… Amma yaaluuf tuqi.",
+                "Trying again…" to "Irra deebi'amee yaalamaa jira…",
+                "Connecting… This page opens by itself when the connection is back." to "Walqunnamaa jira… Yommuu walqunnamtiin deebi'u fuulli kun ofumaan ni banama.",
+                "Try again" to "Irra deebi'ii yaali",
+                "Change how this device connects" to "Akkaataa meeshaan kun itti walqunnamu jijjiiri",
                 "Stop the Main on this device?" to "Isa Ijoo meeshaa kana irraa dhaabuu?",
                 "The other phones and tablets work through this device. If you change it, they stop working until a device is made the Main again." to "Bilbilonni fi taabileetonni biroo meeshaa kanaan hojjetu. Yoo jijjiirtan, hanga meeshaan tokko deebi'ee Isa Ijoo ta'utti hojjechuu dhaabu.",
                 "Keep it the Main" to "Isa Ijoo haa ta'u",
@@ -1007,6 +1071,12 @@ class MainActivity : Activity() {
                 "A Kimem update is ready. Tap to install." to "Fooyya'iinsi Kimem qophaa'eera. Fe'uuf tuqi.",
             ),
             "ti" to mapOf(
+                "No internet. Kimem opens again by itself when it's back. Tap to try now." to "ኢንተርነት የለን። ምስ ተመልሰ ቅመም ባዕሉ ይኽፈት። ሕጂ ንምፍታን ጠውቑ።",
+                "Can't reach the Main. Looking for it… Tap to try now." to "ነቲ ቀንዲ ክንረኽቦ ኣይከኣልናን። ንደልዮ ኣለና… ሕጂ ንምፍታን ጠውቑ።",
+                "Trying again…" to "ደጊምና ንፍትን ኣለና…",
+                "Connecting… This page opens by itself when the connection is back." to "ይራኸብ ኣሎ… ርክብ ምስ ተመልሰ እዚ ገጽ ባዕሉ ይኽፈት።",
+                "Try again" to "ደጊምካ ፈትን",
+                "Change how this device connects" to "እዚ መሳርሒ ብኸመይ ከም ዝራኸብ ቀይር",
                 "Stop the Main on this device?" to "ኣብዚ መሳርሒ ዘሎ ቀንዲ ይቋረጽ?",
                 "The other phones and tablets work through this device. If you change it, they stop working until a device is made the Main again." to "ካልኦት ተሌፎናትን ታብሌታትን ብዚ መሳርሒ እዮም ዝሰርሑ። እንተቐዪርኩምዎ፡ ሓደ መሳርሒ ደጊሙ ቀንዲ ክሳብ ዝኸውን ምስራሕ የቋርጹ።",
                 "Keep it the Main" to "ቀንዲ ይጽናሕ",
