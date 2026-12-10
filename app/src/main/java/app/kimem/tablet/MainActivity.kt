@@ -212,6 +212,7 @@ class MainActivity : Activity() {
         discovery.look(false)
         // The start page asks Shell.info() for "Back to …" when Kimem was already running.
         this.resume = resume
+        freshHistory = true
         web.loadUrl(if (go.isEmpty()) START else "$START?go=$go")
     }
     private var resume = false
@@ -367,8 +368,16 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("langPicked", false).apply()
         }
         lastGood = null
+        freshHistory = true
         web.loadUrl(url)
     }
+
+    /**
+     * A new start (start page, Join, Main, kimem.app): once its first page loads, Back forgets what came
+     * before. Without it Back walked into the old connection's pages (a Main that is gone showed its
+     * cached sign-in page, or Android's "Web page not available").
+     */
+    private var freshHistory = false
 
     /** The last of Kimem's pages that loaded, to go back to when the Main answers again. */
     private var lastGood: String? = null
@@ -984,6 +993,10 @@ class MainActivity : Activity() {
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            if (freshHistory && !waitingShown && (url?.startsWith("http") == true)) {
+                freshHistory = false
+                view.clearHistory()
+            }
             // The start page's "On Wi-Fi" line, from what the device says now (not only at load).
             if (url?.startsWith(START_ORIGIN) == true) sendWifi()
             // Just signed in on kimem.app: alerts start now, not at the next app open.
@@ -1006,7 +1019,12 @@ class MainActivity : Activity() {
         }
 
         override fun onReceivedError(view: WebView, req: WebResourceRequest, error: WebResourceError) {
-            if (!req.isForMainFrame || origin == null) return
+            if (!req.isForMainFrame) return
+            // Nothing chosen is open (the start page was showing): never Android's raw error page.
+            if (origin == null) {
+                if (req.url.toString().startsWith("http")) main.post { openStart(resume = mode.isNotEmpty()) }
+                return
+            }
             // Not Android's grey error page, and not a blank one: what's wrong, what to do, and a way out.
             main.post { showWaiting(view) }
             // Check at once rather than at the next beat.
@@ -1064,8 +1082,10 @@ class MainActivity : Activity() {
             // On the "can't connect" screen Back must not go back to the page that failed (it fails again and
             // the screen comes back: no way out). It opens the start page, where the device's choice can change.
             waitingShown || pageFailed -> openStart(resume = true)
-            web.canGoBack() -> web.goBack()
+            // The start page is the root: behind it are the Main's old pages, which fail when the Main is
+            // gone and showed Android's raw "Web page not available". Back from it returns to the device's choice.
             current.startsWith(START_ORIGIN) -> if (mode.isNotEmpty()) openChosen()
+            web.canGoBack() -> web.goBack()
             else -> openStart(resume = true)
         }
     }
