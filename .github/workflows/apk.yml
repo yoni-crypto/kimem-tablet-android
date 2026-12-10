@@ -56,6 +56,11 @@ jobs:
           gradle --no-daemon assembleRelease assembleDebug
           cp app/build/outputs/apk/release/app-release.apk "kimem-tablet-$KIMEM_VERSION.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "kimem-tablet-debug-$KIMEM_VERSION.apk"
+          # The small app: the same app without Kimem inside (no node, no database), for every device
+          # but the Main. Same name and key, so the full one installs over it and back.
+          KIMEM_LITE=1 gradle --no-daemon clean assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "kimem-tablet-$KIMEM_VERSION-lite.apk"
+          ls -la kimem-tablet-*.apk
 
       - uses: actions/upload-artifact@v4
         with:
@@ -73,6 +78,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v$KIMEM_VERSION" "kimem-tablet-$KIMEM_VERSION.apk" \
+          gh release create "v$KIMEM_VERSION" "kimem-tablet-$KIMEM_VERSION.apk" "kimem-tablet-$KIMEM_VERSION-lite.apk" \
             --title "Kimem $KIMEM_VERSION" \
             --notes "Install on the phone or tablet, allow installs from this source once."

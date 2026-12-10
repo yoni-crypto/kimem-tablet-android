@@ -138,9 +138,50 @@ class MainActivity : Activity() {
         barColors()
         immersive()
         devOptions()
+        // "Make this the Main" on the small app, and now the full one is installed: it becomes the Main.
+        if (!BuildConfig.LITE && prefs.contains("afterFull")) {
+            val asked = runCatching { prefs.getLong("afterFull", 0) }.getOrDefault(0)
+            prefs.edit().remove("afterFull").apply()
+            // Only right after asking (an old, forgotten try never turns a device into the Main).
+            if (System.currentTimeMillis() - asked < 24 * 3_600_000L && canBeMain()) {
+                prefs.edit().putString("mode", "main").apply()
+                LocalServer.choose(this)
+            }
+        }
         openChosen()
-        main.post { openLink(intent) }
+        main.post { openLink(intent); openAlert(intent) }
         updater.start()
+    }
+
+    /** A notification tapped (AlertService): its page on kimem.app, when the pages come from there. */
+    private fun openAlert(i: Intent?) {
+        val href = i?.getStringExtra(AlertService.HREF) ?: return
+        i.removeExtra(AlertService.HREF)
+        if (!href.startsWith("/") || href.startsWith("//") || origin != BuildConfig.CLOUD) return
+        open("${BuildConfig.CLOUD}$href")
+    }
+
+    /**
+     * New orders and alerts with Kimem closed (AlertService): started once someone is signed in on
+     * kimem.app here. Android 13 and later ask once whether Kimem may show notifications.
+     */
+    private var alertsAt = 0L
+    private fun startAlerts() {
+        val now = System.currentTimeMillis()
+        if (now - alertsAt < 60_000) return
+        alertsAt = now
+        AlertService.start(this)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            !prefs.getBoolean("askedNotify", false) && CookieManager.getInstance().getCookie(BuildConfig.CLOUD)?.contains("=") == true) {
+            prefs.edit().putBoolean("askedNotify", true).apply()
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 43)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        visible = true
+        startAlerts()
     }
 
     // ------------------------------------------------------------------------------------------------
@@ -442,6 +483,21 @@ class MainActivity : Activity() {
             // A Main that came back on another address: look for it by its id.
             if (mode == "join") discovery.look(true)
         }
+        // The Main's address is on this very Wi-Fi and still nothing answers after ~30 s: the router
+        // keeps devices apart (on 10 Dec "Zuuuu" passed the tablet's call to the Main but never the
+        // Main's answer back, and blocked its announcements too, so "blocked" never came). Say so and
+        // offer the Main's hotspot, instead of "Looking for it…" forever.
+        if (mode == "join" && misses >= 4 && !apart && !offWifi() && origin != BuildConfig.CLOUD && sameWifi()) {
+            apart = true
+            showBar()
+        }
+    }
+
+    /** The Main's last address is on this device's own Wi-Fi (the same x.y.z.* network). */
+    private fun sameWifi(): Boolean {
+        val m = prefs.getString("mainHost", null) ?: return false
+        val net = m.substringBeforeLast('.', "")
+        return net.isNotEmpty() && Discovery.localAddresses().any { it.substringBeforeLast('.') == net }
     }
 
     private var pageFailed = false
@@ -621,6 +677,25 @@ class MainActivity : Activity() {
     inner class Shell {
         private fun ok() = current.startsWith(START_ORIGIN)
 
+        /** kimem.app's Notifications panel: "on" when this app may show alerts (AlertService), else "off". */
+        @android.webkit.JavascriptInterface
+        fun alerts(): String = if (getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()) "on" else "off"
+
+        /** Notifications are off for Kimem: Android's own switch for them. */
+        @android.webkit.JavascriptInterface
+        fun openAlerts() {
+            main.post {
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED && !prefs.getBoolean("askedNotify2", false)) {
+                    prefs.edit().putBoolean("askedNotify2", true).apply()
+                    requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 43)
+                } else runCatching {
+                    startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+                }
+                alertsAt = 0L
+                startAlerts()
+            }
+        }
+
         @android.webkit.JavascriptInterface
         fun info(): String {
             if (!ok()) return "{}"
@@ -702,6 +777,12 @@ class MainActivity : Activity() {
         @android.webkit.JavascriptInterface
         fun makeMain() {
             if (!ok() || !canBeMain()) return
+            // The small app has no Kimem inside: the full one first. Once it's installed and opened,
+            // this device becomes the Main by itself (onCreate, "afterFull").
+            if (BuildConfig.LITE) {
+                main.post { getFull() }
+                return
+            }
             prefs.edit().putString("mode", "main").apply()
             LocalServer.choose(this@MainActivity)
             main.post { openMain() }
@@ -747,12 +828,25 @@ class MainActivity : Activity() {
         private fun kimemPage() = !current.startsWith(START_ORIGIN) && runCatching { allowed(Uri.parse(current)) }.getOrDefault(false)
     }
 
-    /** 64-bit with the runtime inside, and memory for the database and the server (3 GB, a little less is reported). */
+    private fun getFull() {
+        prefs.edit().putLong("afterFull", System.currentTimeMillis()).apply()
+        val say = { state: String -> web.evaluateJavascript("window.__shell&&window.__shell(${JSONObject.quote(JSONObject().put("t", "full").put("state", state).toString())})", null) }
+        say("downloading")
+        updater.fetchFull { ok ->
+            main.post {
+                say(if (ok) "ready" else "failed")
+                if (ok) installApk()
+            }
+        }
+    }
+
+    /** 64-bit with the runtime inside (or the small app, which gets it), and memory for the database and the server (3 GB, a little less is reported). */
     private fun canBeMain(): Boolean {
         val m = ActivityManager.MemoryInfo().also { (getSystemService(ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it) }
         // A "3 GB" device reports about 2.6-2.8 GB (the Galaxy Tab A7 2.64 GB, and it runs the Main fine
         // with ~250 MB); a "2 GB" one about 1.8 GB.
-        return LocalServer.available(this) && m.totalMem >= 2_400L * 1024 * 1024
+        val runtime = LocalServer.available(this) || (BuildConfig.LITE && Build.SUPPORTED_64_BIT_ABIS.contains("arm64-v8a"))
+        return runtime && m.totalMem >= 2_400L * 1024 * 1024
     }
 
     @Suppress("DEPRECATION")
@@ -805,6 +899,8 @@ class MainActivity : Activity() {
         override fun onPageFinished(view: WebView, url: String?) {
             // The start page's "On Wi-Fi" line, from what the device says now (not only at load).
             if (url?.startsWith(START_ORIGIN) == true) sendWifi()
+            // Just signed in on kimem.app: alerts start now, not at the next app open.
+            if (url?.startsWith(BuildConfig.CLOUD) == true) startAlerts()
             else if (url?.startsWith("http") == true) {
                 // A service worker kimem.app put here before 1.43 answers a lost connection with its own
                 // "No internet" page: the app saw a page that loaded, not a failure, and stayed on it
@@ -939,6 +1035,7 @@ class MainActivity : Activity() {
         setIntent(intent)
         if (intent.getBooleanExtra(KeepAliveService.OPEN_BOX, false) && mode == "main" && origin == LocalServer.ORIGIN) open("${LocalServer.ORIGIN}/box")
         openLink(intent)
+        openAlert(intent)
     }
 
     /**
@@ -992,6 +1089,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        visible = false
         CookieManager.getInstance().flush()
         super.onPause()
     }
@@ -1007,6 +1105,8 @@ class MainActivity : Activity() {
 
     companion object {
         const val TAG = "Kimem"
+        /** Kimem is on the screen: its page rings for alerts itself (AlertService stays quiet). */
+        @Volatile var visible = false
         const val HOST = "appassets.androidplatform.net"
         const val START_ORIGIN = "https://$HOST/start/"
         const val START = "${START_ORIGIN}index.html"

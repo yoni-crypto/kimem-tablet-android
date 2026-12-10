@@ -12,6 +12,8 @@ class BootReceiver : BroadcastReceiver() {
         if ((context.getSharedPreferences("app", Context.MODE_PRIVATE).getString("mode", "") ?: "").isEmpty()) return
         // The Main starts Kimem at once, even before the screen is unlocked: the others are waiting for it.
         if (main) runCatching { KeepAliveService.start(context) }
+        // New orders still buzz the phone before anyone opens Kimem again.
+        runCatching { AlertService.start(context) }
         runCatching {
             context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }

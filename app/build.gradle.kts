@@ -8,6 +8,9 @@ plugins {
 val build = (System.getenv("KIMEM_BUILD") ?: "1").toInt()
 val version = System.getenv("KIMEM_VERSION") ?: "dev"
 val keystore = System.getenv("KIMEM_KEYSTORE")
+// The small app (KIMEM_LITE=1): no Kimem inside (node, the database), for every device but the Main.
+// A few MB instead of ~55; "Make this the Main" on it installs the full one (same app, same data).
+val lite = System.getenv("KIMEM_LITE") == "1"
 
 android {
     namespace = "app.kimem.tablet"
@@ -20,6 +23,7 @@ android {
         versionCode = build
         versionName = version
         buildConfigField("String", "CLOUD", "\"${System.getenv("KIMEM_CLOUD") ?: "https://kimem.app"}\"")
+        buildConfigField("boolean", "LITE", lite.toString())
     }
 
     signingConfigs {
@@ -63,7 +67,7 @@ android {
     // Android runs a program only from the app's own native folder, so those files are unpacked there
     // at install (not kept inside the APK).
     sourceSets {
-        getByName("main") {
+        if (!lite) getByName("main") {
             jniLibs.srcDir("runtime/jniLibs")
             assets.srcDir("runtime/assets")
         }

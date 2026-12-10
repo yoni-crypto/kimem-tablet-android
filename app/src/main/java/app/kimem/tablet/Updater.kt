@@ -27,12 +27,27 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
     val apkFile get() = File(File(context.filesDir, "apk").apply { mkdirs() }, "kimem.apk")
 
-    /** A downloaded, checked APK newer than this one, or 0. */
+    /**
+     * A downloaded, checked APK newer than this one, or 0. Also the full app at this same version on the
+     * small one ("Make this the Main": [fetchFull]).
+     */
     val pendingApk: Int
         get() {
             val b = prefs.getInt("apk", 0)
-            return if (b > BuildConfig.VERSION_CODE && apkFile.exists()) b else 0
+            val kind = prefs.getString("apkKind", "apk")
+            val full = BuildConfig.LITE && kind == "apk"
+            // Made the Main since the small one came down: never install it there (no Kimem in it).
+            if (kind == "apk-lite" && wanted() == "apk") return 0
+            return if ((b > BuildConfig.VERSION_CODE || (full && b >= BuildConfig.VERSION_CODE)) && apkFile.exists()) b else 0
         }
+
+    /**
+     * Which app this device updates to. Only the Main runs Kimem itself and needs the full app (node and
+     * the database, ~53 MB); every other device takes the small one (a few MB), also when it has the full
+     * one now. Before 1.50 there was only the full app.
+     */
+    private fun wanted(): String =
+        if (context.getSharedPreferences("app", Context.MODE_PRIVATE).getString("mode", "") == "main") "apk" else "apk-lite"
 
     fun start() {
         if (pendingApk > 0) ready()
@@ -57,31 +72,66 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
             // The pages may hold the app on a Wi-Fi without internet (the Main's hotspot): updates go over
             // whatever really reaches kimem.app.
             val http = Net.internet()?.let { n -> this.http.newBuilder().socketFactory(n.socketFactory).build() } ?: this.http
-            val m = http.newCall(Request.Builder().url("${BuildConfig.CLOUD}/api/tablet/release?kind=apk").build()).execute().use { r ->
-                if (r.code != 200) return
-                JSONObject(r.body?.string() ?: return)
-            }
+            val kind = wanted()
+            // kimem.app doesn't have the small one (yet): the full one, as before.
+            val m = manifest(http, kind) ?: (if (kind == "apk-lite") manifest(http, "apk") else null) ?: return
             val build = m.getInt("build")
             if (build <= BuildConfig.VERSION_CODE || build <= pendingApk) return
-            val url = m.getString("url").let { if (it.startsWith("http")) it else "${BuildConfig.CLOUD}$it" }
-            val tmp = File(apkFile.path + ".part")
-            http.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                if (!r.isSuccessful) return
-                r.body?.byteStream()?.use { input -> tmp.outputStream().use { input.copyTo(it) } } ?: return
-            }
-            val ok = Release.sha256(tmp) == m.getString("sha256") &&
-                Release.verify("apk", build, m.getString("version"), m.getString("sha256"), m.getString("signature"))
-            if (!ok) {
-                Log.w(TAG, "apk $build failed the signature check, thrown away")
-                tmp.delete()
-                return
-            }
-            tmp.renameTo(apkFile)
-            prefs.edit().putInt("apk", build).putString("apkVersion", m.getString("version")).apply()
-            ready()
+            download(http, m)
         } catch (e: Exception) {
             // No internet, kimem.app busy: next time.
             Log.i(TAG, "update check: ${e.message}")
+        }
+    }
+
+    private fun manifest(http: OkHttpClient, kind: String): JSONObject? =
+        http.newCall(Request.Builder().url("${BuildConfig.CLOUD}/api/tablet/release?kind=$kind").build()).execute().use { r ->
+            if (r.code != 200) null else runCatching { JSONObject(r.body?.string() ?: "") }.getOrNull()
+        }
+
+    /**
+     * "Make this the Main" on the small app: the full one now, over any connection (someone is waiting
+     * for it). [done] gets true once it's downloaded and checked, then [ready] offers the install.
+     */
+    fun fetchFull(done: (Boolean) -> Unit) {
+        worker.execute {
+            val ok = synchronized(this) {
+                runCatching {
+                    val http = Net.internet()?.let { n -> this.http.newBuilder().socketFactory(n.socketFactory).build() } ?: this.http
+                    val m = manifest(http, "apk") ?: return@runCatching false
+                    if (m.getInt("build") < BuildConfig.VERSION_CODE) return@runCatching false
+                    download(http, m)
+                }.getOrElse { Log.i(TAG, "full app: ${it.message}"); false }
+            }
+            done(ok)
+        }
+    }
+
+    /** Downloads, checks the sha256 and the signature, keeps it as the pending APK. */
+    private fun download(http: OkHttpClient, m: JSONObject): Boolean {
+        try {
+            val build = m.getInt("build")
+            val kind = m.optString("kind", "apk")
+            val url = m.getString("url").let { if (it.startsWith("http")) it else "${BuildConfig.CLOUD}$it" }
+            val tmp = File(apkFile.path + ".part")
+            http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                if (!r.isSuccessful) return false
+                r.body?.byteStream()?.use { input -> tmp.outputStream().use { input.copyTo(it) } } ?: return false
+            }
+            val ok = (kind == "apk" || kind == "apk-lite") && Release.sha256(tmp) == m.getString("sha256") &&
+                Release.verify(kind, build, m.getString("version"), m.getString("sha256"), m.getString("signature"))
+            if (!ok) {
+                Log.w(TAG, "$kind $build failed the signature check, thrown away")
+                tmp.delete()
+                return false
+            }
+            tmp.renameTo(apkFile)
+            prefs.edit().putInt("apk", build).putString("apkVersion", m.getString("version")).putString("apkKind", kind).apply()
+            ready()
+            return true
+        } catch (e: Exception) {
+            Log.i(TAG, "download: ${e.message}")
+            return false
         }
     }
 

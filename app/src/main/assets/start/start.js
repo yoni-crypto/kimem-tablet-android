@@ -5,6 +5,9 @@
 
 const T = {
   am: {
+    "Getting the full Kimem app for the Main (about 55 MB)… Keep this screen open.": "ለዋናው ሙሉውን የቅመም መተግበሪያ በማውረድ ላይ (55 ሜባ ገደማ)… ይህን ገጽ ክፍት ይተዉት።",
+    "Downloaded. Tap Install, then open Kimem: this device becomes the Main.": "ወርዷል። ጫን የሚለውን ይንኩ፣ ከዚያ ቅመምን ይክፈቱ፤ ይህ መሣሪያ ዋና ይሆናል።",
+    "Couldn't download it. Check the internet and try again.": "ማውረድ አልተቻለም። ኢንተርኔቱን አረጋግጠው እንደገና ይሞክሩ።",
     "That address is this device. Type the Main's address, or go back and pick Make this the Main.": "ያ አድራሻ ይህ መሣሪያ ራሱ ነው። የዋናውን አድራሻ ይጻፉ፣ ወይም ወደ ኋላ ተመልሰው ይህን ዋና ያድርጉት የሚለውን ይምረጡ።",
     "{name} is on this Wi-Fi, but can't be reached": "{name} በዚህ ዋይፋይ ላይ አለ፤ ግን ማግኘት አልተቻለም",
     "The Main is on this Wi-Fi, but can't be reached": "ዋናው በዚህ ዋይፋይ ላይ አለ፤ ግን ማግኘት አልተቻለም",
@@ -44,6 +47,9 @@ const T = {
     "this device's Kimem": "የዚህ መሣሪያ ቅመም",
   },
   om: {
+    "Getting the full Kimem app for the Main (about 55 MB)… Keep this screen open.": "Appii Kimem guutuu Ijoof buusaa jira (gara 55 MB)… Fuula kana banaa dhiisaa.",
+    "Downloaded. Tap Install, then open Kimem: this device becomes the Main.": "Bu'eera. Install tuqaa, achiis Kimem banaa: meeshaan kun Ijoo ta'a.",
+    "Couldn't download it. Check the internet and try again.": "Buusuun hin danda'amne. Interneetii mirkaneessaa irra deebi'aa yaalaa.",
     "That address is this device. Type the Main's address, or go back and pick Make this the Main.": "Teessoon sun meeshaa kana mataa isaati. Teessoo Isa Ijoo barreessi, ykn duubatti deebi'iitii Kana Isa Ijoo godhi filadhu.",
     "{name} is on this Wi-Fi, but can't be reached": "{name} Wi-Fi kana irra jira, garuu argachuun hin danda'amne",
     "The Main is on this Wi-Fi, but can't be reached": "Isa Ijoon Wi-Fi kana irra jira, garuu argachuun hin danda'amne",
@@ -83,6 +89,9 @@ const T = {
     "this device's Kimem": "Kimem meeshaa kanaa",
   },
   ti: {
+    "Getting the full Kimem app for the Main (about 55 MB)… Keep this screen open.": "ንቀንዲ ምሉእ ናይ ቅመም መተግበሪ ይወርድ ኣሎ (ኣስታት 55 ሜባ)… እዚ ገጽ ክፉት ግደፍዎ።",
+    "Downloaded. Tap Install, then open Kimem: this device becomes the Main.": "ወሪዱ። ኣጽዕን ዝብል ጠውቑ፣ ድሕሪኡ ቅመም ክፈቱ፤ እዚ መሳርሒ ቀንዲ ይኸውን።",
+    "Couldn't download it. Check the internet and try again.": "ክወርድ ኣይከኣለን። ኢንተርነት ኣረጋጊጽኩም እንደገና ፈትኑ።",
     "That address is this device. Type the Main's address, or go back and pick Make this the Main.": "እቲ ኣድራሻ እዚ መሳርሒ ባዕሉ እዩ። ኣድራሻ እቲ ቀንዲ ጸሓፉ፣ ወይ ንድሕሪት ተመሊስኩም ነዚ ቀንዲ ግበሮ ዝብል ምረጹ።",
     "{name} is on this Wi-Fi, but can't be reached": "{name} ኣብዚ ዋይፋይ ኣሎ፤ ግን ክርከብ ኣይከኣለን",
     "The Main is on this Wi-Fi, but can't be reached": "እቲ ቀንዲ ኣብዚ ዋይፋይ ኣሎ፤ ግን ክርከብ ኣይከኣለን",
@@ -262,6 +271,13 @@ window.__shell = (raw) => {
     }
     $("addr").value = m[2] ? `${m[1]}:${m[2]}` : m[1];
     join(m[1], m[2] || 3300, "", "");
+  } else if (e.t === "full") {
+    // The small app on a device being made the Main: the full app comes down first.
+    const msg = { downloading: "Getting the full Kimem app for the Main (about 55 MB)… Keep this screen open.", ready: "Downloaded. Tap Install, then open Kimem: this device becomes the Main.", failed: "Couldn't download it. Check the internet and try again." }[e.state];
+    if (!msg) return;
+    $("main-no").hidden = false;
+    $("main-no").textContent = t(msg);
+    $("main-go").disabled = e.state === "downloading";
   } else if (e.t === "join-failed") {
     const btn = document.querySelector("#by-address .btn");
     btn.disabled = false;
