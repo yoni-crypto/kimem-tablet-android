@@ -23,10 +23,13 @@ import java.net.URL
 
 /**
  * Notifications with Kimem closed. A phone inside the app can't get web push (Android's web view has
- * none), so this keeps one quiet line open to kimem.app (/api/app/alerts) and shows each new
- * notification itself: the barman watching TikTok still hears the new order. It runs while someone is
- * signed in on this device, also after the app is swiped away and after a restart; signing out (the
- * line answers 401) stops it until the app is opened again.
+ * none), so this keeps one quiet line open to /api/app/alerts and shows each new notification
+ * itself: the barman watching TikTok still hears the new order. The line goes where this device's
+ * pages come from: the Main over the restaurant's Wi-Fi on a joined device (its people sign in on
+ * the Main, and the internet there may be too weak for anything), this device's own Kimem on the
+ * Main, kimem.app otherwise. It runs while someone is signed in there, also after the app is
+ * swiped away and after a restart; signing out (the line answers 401) stops it until the app is
+ * opened again.
  */
 class AlertService : Service() {
     @Volatile private var running = false
@@ -92,7 +95,7 @@ class AlertService : Service() {
 
     /** One connection: returns its HTTP status once it ends. */
     private fun listen(): Int {
-        val base = cloud(this)
+        val base = base(this)
         val cookie = CookieManager.getInstance().getCookie(base) ?: return 401
         val q = since?.let { "?since=" + java.net.URLEncoder.encode(it, "UTF-8") } ?: ""
         val c = (URL("$base/api/app/alerts$q").openConnection() as HttpURLConnection).apply {
@@ -168,9 +171,19 @@ class AlertService : Service() {
         const val HREF = "alertHref"
 
         fun start(ctx: Context) {
-            if (CookieManager.getInstance().getCookie(cloud(ctx)).isNullOrEmpty()) return
+            if (CookieManager.getInstance().getCookie(base(ctx)).isNullOrEmpty()) return
             runCatching { ctx.startForegroundService(Intent(ctx, AlertService::class.java)) }
                 .onFailure { Log.w(TAG, "alerts: could not start: ${it.message}") }
+        }
+
+        /** Where this device's people are signed in: the Main (joined), this device's Kimem (the Main), or kimem.app. */
+        fun base(ctx: Context): String {
+            val p = ctx.getSharedPreferences("app", MODE_PRIVATE)
+            return when (p.getString("mode", "")) {
+                "main" -> LocalServer.ORIGIN
+                "join" -> p.getString("mainHost", null)?.let { Net.base(it, p.getInt("mainPort", LocalServer.PORT)) } ?: cloud(ctx)
+                else -> cloud(ctx)
+            }
         }
 
         private fun cloud(ctx: Context) =
@@ -198,7 +211,7 @@ class AlertService : Service() {
 
         /** The screen language kimem.app set on this device (its kimem-lang cookie). */
         private fun lang(ctx: Context): String {
-            val c = CookieManager.getInstance().getCookie(cloud(ctx)) ?: return "en"
+            val c = CookieManager.getInstance().getCookie(base(ctx)) ?: return "en"
             return Regex("(?:^|;\\s*)kimem-lang=(am|om|ti|en)").find(c)?.groupValues?.get(1) ?: "en"
         }
 

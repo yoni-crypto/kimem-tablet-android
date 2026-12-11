@@ -21,6 +21,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- The watchdog (Watchdog.kt): an exact alarm brings Kimem back within a minute after Android closes it. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- App updates from kimem.app (no Play Store); Android still asks before installing. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
@@ -69,6 +71,8 @@
             android:name=".AlertService"
             android:exported="false"
             android:foregroundServiceType="remoteMessaging|dataSync" />
+
+        <receiver android:name=".Watchdog" android:exported="false" />
 
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>

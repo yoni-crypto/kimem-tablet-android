@@ -55,6 +55,7 @@ class KeepAliveService : Service() {
         // Android may stop the app and start this service again by itself: Kimem on this tablet with it.
         if (LocalServer.chosen(this)) {
             LocalServer.start(this)
+            Watchdog.arm(this)
             announce()
         } else {
             // Not the Main any more (Android restarted the service after a switch): nothing to keep.

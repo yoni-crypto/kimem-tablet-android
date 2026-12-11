@@ -17,6 +17,8 @@ class BootReceiver : BroadcastReceiver() {
         if (main) runCatching { KeepAliveService.start(context) }
         // New orders still buzz the phone before anyone opens Kimem again.
         runCatching { AlertService.start(context) }
+        // And again within a minute whenever Android closes Kimem later on.
+        runCatching { Watchdog.arm(context) }
         runCatching {
             context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }

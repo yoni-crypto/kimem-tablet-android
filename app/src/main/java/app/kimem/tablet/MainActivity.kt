@@ -153,17 +153,18 @@ class MainActivity : Activity() {
         updater.start()
     }
 
-    /** A notification tapped (AlertService): its page on kimem.app, when the pages come from there. */
+    /** A notification tapped (AlertService): its page, on the Kimem the alert came from (the Main or kimem.app). */
     private fun openAlert(i: Intent?) {
         val href = i?.getStringExtra(AlertService.HREF) ?: return
         i.removeExtra(AlertService.HREF)
-        if (!href.startsWith("/") || href.startsWith("//") || origin != BuildConfig.CLOUD) return
-        open("${BuildConfig.CLOUD}$href")
+        val base = AlertService.base(this)
+        if (!href.startsWith("/") || href.startsWith("//") || origin != base) return
+        open("$base$href")
     }
 
     /**
-     * New orders and alerts with Kimem closed (AlertService): started once someone is signed in on
-     * kimem.app here. Android 13 and later ask once whether Kimem may show notifications.
+     * New orders and alerts with Kimem closed (AlertService): started once someone is signed in here
+     * (on the Main, or on kimem.app). Android 13 and later ask once whether Kimem may show notifications.
      */
     private var alertsAt = 0L
     private fun startAlerts() {
@@ -171,8 +172,9 @@ class MainActivity : Activity() {
         if (now - alertsAt < 60_000) return
         alertsAt = now
         AlertService.start(this)
+        Watchdog.arm(this)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
-            !prefs.getBoolean("askedNotify", false) && CookieManager.getInstance().getCookie(BuildConfig.CLOUD)?.contains("=") == true) {
+            !prefs.getBoolean("askedNotify", false) && CookieManager.getInstance().getCookie(AlertService.base(this))?.contains("=") == true) {
             prefs.edit().putBoolean("askedNotify", true).apply()
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 43)
         }
@@ -1029,8 +1031,8 @@ class MainActivity : Activity() {
             }
             // The start page's "On Wi-Fi" line, from what the device says now (not only at load).
             if (url?.startsWith(START_ORIGIN) == true) sendWifi()
-            // Just signed in on kimem.app: alerts start now, not at the next app open.
-            if (url?.startsWith(BuildConfig.CLOUD) == true) startAlerts()
+            // Just signed in (on kimem.app or the Main): alerts start now, not at the next app open.
+            if (url?.startsWith(BuildConfig.CLOUD) == true || url?.startsWith(AlertService.base(this@MainActivity)) == true) startAlerts()
             else if (url?.startsWith("http") == true) {
                 // A service worker kimem.app put here before 1.43 answers a lost connection with its own
                 // "No internet" page: the app saw a page that loaded, not a failure, and stayed on it
