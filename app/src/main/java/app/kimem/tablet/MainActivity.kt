@@ -619,7 +619,7 @@ class MainActivity : Activity() {
             n != null && !lost -> Triple(s(n.first), INK, ACCENT_SOFT)
             lost && mode == "main" -> Triple(s("Kimem on this device is starting again…"), INK, WARN_SOFT)
             lost && mode == "cloud" && !offWifi() -> Triple(s("No internet. Kimem opens again by itself when it's back. Tap to try now."), BAD, BAD_SOFT)
-            lost && mode == "join" && apart && !offWifi() -> Triple(s("This Wi-Fi keeps devices apart, so the Main can't be reached on it. Tap here and join the Main's hotspot."), BAD, BAD_SOFT)
+            lost && mode == "join" && apart && !offWifi() -> Triple(s("Can't reach the Main on this Wi-Fi. Wait a minute, or turn Wi-Fi off and on on both devices. Tap here to join the Main's hotspot."), BAD, BAD_SOFT)
             lost && mode == "join" && guessApart && !offWifi() -> Triple(s("Can't reach the Main. Check that it's on. If it is, tap here and join the Main's hotspot."), BAD, BAD_SOFT)
             lost && mode == "join" && origin == BuildConfig.CLOUD && !offWifi() -> Triple(s("No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot."), BAD, BAD_SOFT)
             lost && offWifi() -> Triple(s("This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot."), BAD, BAD_SOFT)
@@ -724,7 +724,7 @@ class MainActivity : Activity() {
         val (title, detail, buttons) = when {
             mode == "main" -> Triple("Kimem on this device is starting…", "It opens by itself in a few seconds.", listOf(retry))
             mode == "join" && offWifi() -> Triple("This device isn't on Wi-Fi", "The Main is reached over the restaurant's Wi-Fi or the Main's hotspot. Join one of them and Kimem opens by itself.", listOfNotNull(wifi, retry, cloud))
-            mode == "join" && apart -> Triple("This Wi-Fi keeps devices apart", "The router doesn't let devices reach each other. Join the Main's hotspot and Kimem opens by itself.", listOfNotNull(wifi, retry, cloud))
+            mode == "join" && apart -> Triple("Can't reach the Main on this Wi-Fi", "Wait a minute: if the Main just reconnected, Kimem finds it by itself. Still nothing? Turn Wi-Fi off and on on both devices, or join the Main's hotspot.", listOfNotNull(retry, wifi, cloud))
             mode == "join" && guessApart -> Triple("Can't reach the Main", "Check that the Main is on and on this Wi-Fi. If it is, this Wi-Fi may keep devices apart: join the Main's hotspot instead.", listOfNotNull(retry, wifi, cloud))
             mode == "join" && lost -> Triple("Can't reach the Main", "Check that the Main is on and on the same Wi-Fi as this device. Kimem keeps looking and opens by itself when it answers.", listOfNotNull(retry, wifi, cloud))
             mode == "cloud" && !internet -> Triple("No internet", "Kimem opens again by itself when the internet is back.", listOf(wifi, retry))
@@ -1309,6 +1309,9 @@ class MainActivity : Activity() {
                 "This device isn't on Wi-Fi" to "ይህ መሣሪያ ዋይፋይ ላይ አይደለም",
                 "The Main is reached over the restaurant's Wi-Fi or the Main's hotspot. Join one of them and Kimem opens by itself." to "ዋናው የሚገኘው በምግብ ቤቱ ዋይፋይ ወይም በዋናው ሆትስፖት ነው። ከአንዱ ጋር ይገናኙ፣ ቅመም በራሱ ይከፈታል።",
                 "This Wi-Fi keeps devices apart" to "ይህ ዋይፋይ መሣሪያዎችን ያለያያል",
+                "Can't reach the Main on this Wi-Fi. Wait a minute, or turn Wi-Fi off and on on both devices. Tap here to join the Main's hotspot." to "ዋናውን በዚህ ዋይፋይ ማግኘት አልተቻለም። ትንሽ ይጠብቁ፣ ወይም በሁለቱም መሣሪያዎች ላይ ዋይፋይን አጥፍተው ያብሩ። የዋናውን ሆትስፖት ለመቀላቀል እዚህ ይንኩ።",
+                "Can't reach the Main on this Wi-Fi" to "ዋናውን በዚህ ዋይፋይ ማግኘት አልተቻለም",
+                "Wait a minute: if the Main just reconnected, Kimem finds it by itself. Still nothing? Turn Wi-Fi off and on on both devices, or join the Main's hotspot." to "ትንሽ ይጠብቁ፤ ዋናው እንደገና ከተገናኘ ቅመም በራሱ ያገኘዋል። አሁንም ካልተገኘ በሁለቱም መሣሪያዎች ላይ ዋይፋይን አጥፍተው ያብሩ፣ ወይም የዋናውን ሆትስፖት ይቀላቀሉ።",
                 "The router doesn't let devices reach each other. Join the Main's hotspot and Kimem opens by itself." to "ራውተሩ መሣሪያዎች እንዲገናኙ አይፈቅድም። የዋናውን ሆትስፖት ይቀላቀሉ፣ ቅመም በራሱ ይከፈታል።",
                 "Can't reach the Main" to "ዋናውን ማግኘት አልተቻለም",
                 "Check that the Main is on and on the same Wi-Fi as this device. Kimem keeps looking and opens by itself when it answers." to "ዋናው መብራቱንና ከዚህ መሣሪያ ጋር በአንድ ዋይፋይ ላይ መሆኑን ያረጋግጡ። ቅመም መፈለጉን ይቀጥላል፣ ሲመልስ በራሱ ይከፈታል።",
@@ -1351,6 +1354,9 @@ class MainActivity : Activity() {
                 "This device isn't on Wi-Fi" to "Meeshaan kun Wi-Fi irra hin jiru",
                 "The Main is reached over the restaurant's Wi-Fi or the Main's hotspot. Join one of them and Kimem opens by itself." to "Isni Ijoo Wi-Fi mana nyaataa ykn hotspot Isa Ijootiin argama. Tokko isaanii seenaa, Kimem ofumaan ni banama.",
                 "This Wi-Fi keeps devices apart" to "Wi-Fi'n kun meeshaalee wal irraa fageessa",
+                "Can't reach the Main on this Wi-Fi. Wait a minute, or turn Wi-Fi off and on on both devices. Tap here to join the Main's hotspot." to "Isa Ijoo Wi-Fi kana irratti argachuun hin danda'amne. Daqiiqaa tokko eegaa, yookaan meeshaalee lamaan irratti Wi-Fi cufaatii banaa. Hotspot Isa Ijoo seenuuf asi tuqaa.",
+                "Can't reach the Main on this Wi-Fi" to "Isa Ijoo Wi-Fi kana irratti argachuun hin danda'amne",
+                "Wait a minute: if the Main just reconnected, Kimem finds it by itself. Still nothing? Turn Wi-Fi off and on on both devices, or join the Main's hotspot." to "Daqiiqaa tokko eegaa: Isa Ijoon irra deebi'ee yoo walitti hidhame, Kimem ofumaan argata. Ammas yoo hin argamne, meeshaalee lamaan irratti Wi-Fi cufaatii banaa, yookaan hotspot Isa Ijoo seenaa.",
                 "The router doesn't let devices reach each other. Join the Main's hotspot and Kimem opens by itself." to "Raawuuterichi meeshaaleen wal akka argatan hin hayyamu. Hotspot Isa Ijoo seenaa, Kimem ofumaan ni banama.",
                 "Can't reach the Main" to "Isa Ijoo argachuun hin danda'amne",
                 "Check that the Main is on and on the same Wi-Fi as this device. Kimem keeps looking and opens by itself when it answers." to "Isni Ijoo banamuu fi Wi-Fi meeshaa kanaa irra jiraachuu isaa mirkaneessaa. Kimem barbaaduu itti fufa, yommuu deebisu ofumaan ni banama.",
@@ -1393,6 +1399,9 @@ class MainActivity : Activity() {
                 "This device isn't on Wi-Fi" to "እዚ መሳርሒ ኣብ ዋይፋይ የለን",
                 "The Main is reached over the restaurant's Wi-Fi or the Main's hotspot. Join one of them and Kimem opens by itself." to "እቲ ቀንዲ ብዋይፋይ ቤት መግቢ ወይ ብሆትስፖት እቲ ቀንዲ እዩ ዝርከብ። ምስ ሓደ ካብኣቶም ተራኸቡ፣ ቅመም ባዕሉ ይኽፈት።",
                 "This Wi-Fi keeps devices apart" to "እዚ ዋይፋይ መሳርሒታት ይፈላልዮም",
+                "Can't reach the Main on this Wi-Fi. Wait a minute, or turn Wi-Fi off and on on both devices. Tap here to join the Main's hotspot." to "ነቲ ቀንዲ ኣብዚ ዋይፋይ ክርከብ ኣይከኣለን። ቁሩብ ተጸበዩ፣ ወይ ኣብ ክልቲኦም መሳርሒታት ዋይፋይ ኣጥፊእኩም ኣወልዑ። ሆትስፖት ናይቲ ቀንዲ ክትጽንበሩ ኣብዚ ጠውቑ።",
+                "Can't reach the Main on this Wi-Fi" to "ነቲ ቀንዲ ኣብዚ ዋይፋይ ክርከብ ኣይከኣለን",
+                "Wait a minute: if the Main just reconnected, Kimem finds it by itself. Still nothing? Turn Wi-Fi off and on on both devices, or join the Main's hotspot." to "ቁሩብ ተጸበዩ፤ እቲ ቀንዲ ዳግማይ እንተተራኺቡ ቅመም ባዕሉ ይረኽቦ። ሕጂ'ውን እንተዘይተረኺቡ ኣብ ክልቲኦም መሳርሒታት ዋይፋይ ኣጥፊእኩም ኣወልዑ፣ ወይ ሆትስፖት ናይቲ ቀንዲ ተጸንበሩ።",
                 "The router doesn't let devices reach each other. Join the Main's hotspot and Kimem opens by itself." to "እቲ ራውተር መሳርሒታት ክራኸቡ ኣይፈቅድን። ምስ ሆትስፖት እቲ ቀንዲ ተጸንበሩ፣ ቅመም ባዕሉ ይኽፈት።",
                 "Can't reach the Main" to "ነቲ ቀንዲ ክንረኽቦ ኣይከኣልናን",
                 "Check that the Main is on and on the same Wi-Fi as this device. Kimem keeps looking and opens by itself when it answers." to "እቲ ቀንዲ ከም ዝወልዐን ምስዚ መሳርሒ ኣብ ሓደ ዋይፋይ ከም ዘሎን ኣረጋግጹ። ቅመም ምድላይ ይቕጽል፣ ምስ መለሰ ባዕሉ ይኽፈት።",

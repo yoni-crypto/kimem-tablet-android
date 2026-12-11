@@ -23,6 +23,9 @@ const T = {
     "That address is this device. Type the Main's address, or go back and pick Make this the Main.": "ያ አድራሻ ይህ መሣሪያ ራሱ ነው። የዋናውን አድራሻ ይጻፉ፣ ወይም ወደ ኋላ ተመልሰው ይህን ዋና ያድርጉት የሚለውን ይምረጡ።",
     "{name} is on this Wi-Fi, but can't be reached": "{name} በዚህ ዋይፋይ ላይ አለ፤ ግን ማግኘት አልተቻለም",
     "The Main is on this Wi-Fi, but can't be reached": "ዋናው በዚህ ዋይፋይ ላይ አለ፤ ግን ማግኘት አልተቻለም",
+    "{name} isn't answering": "{name} መልስ አልሰጠም",
+    "The Main isn't answering": "ዋናው መልስ አልሰጠም",
+    "Wait a minute: if the Main just reconnected to the Wi-Fi, Kimem finds it again by itself. Still nothing? Turn Wi-Fi off and on again on both devices. If that doesn't help, this Wi-Fi keeps devices apart: turn on the hotspot on the Main and join it from this device.": "ትንሽ ይጠብቁ፤ ዋናው ከዋይፋዩ ጋር እንደገና ከተገናኘ ቅመም በራሱ ያገኘዋል። አሁንም ካልተገኘ በሁለቱም መሣሪያዎች ላይ ዋይፋይን አጥፍተው እንደገና ያብሩ። ይህ ካልረዳ ይህ ዋይፋይ መሣሪያዎችን ያለያያል፤ በዋናው ላይ ሆትስፖቱን ያብሩና ከዚህ መሣሪያ ይቀላቀሉት።",
     "The Main isn't showing up on this Wi-Fi": "ዋናው በዚህ ዋይፋይ ላይ አልታየም",
     "Check that Kimem is open on the Main and that it's on this same Wi-Fi. If it is, turn Wi-Fi off and on again on both devices: some routers stop devices from seeing each other until they reconnect.": "ቅመም በዋናው ላይ መከፈቱንና በዚሁ ዋይፋይ ላይ መሆኑን ያረጋግጡ። ከሆነ በሁለቱም መሣሪያዎች ላይ ዋይፋይን አጥፍተው እንደገና ያብሩ፤ አንዳንድ ራውተሮች መሣሪያዎች እንደገና እስኪገናኙ ድረስ እርስ በርስ እንዳይተያዩ ያደርጋሉ።",
     "This Wi-Fi keeps devices apart, so they can't connect to each other. Turn on the hotspot on the Main, then join it from this device.": "ይህ ዋይፋይ መሣሪያዎችን ያለያያል፤ እርስ በርስ መገናኘት አይችሉም። በዋናው ላይ ሆትስፖቱን ያብሩ፣ ከዚያ ከዚህ መሣሪያ ይቀላቀሉት።",
@@ -79,6 +82,9 @@ const T = {
     "That address is this device. Type the Main's address, or go back and pick Make this the Main.": "Teessoon sun meeshaa kana mataa isaati. Teessoo Isa Ijoo barreessi, ykn duubatti deebi'iitii Kana Isa Ijoo godhi filadhu.",
     "{name} is on this Wi-Fi, but can't be reached": "{name} Wi-Fi kana irra jira, garuu argachuun hin danda'amne",
     "The Main is on this Wi-Fi, but can't be reached": "Isa Ijoon Wi-Fi kana irra jira, garuu argachuun hin danda'amne",
+    "{name} isn't answering": "{name} deebii hin kennu",
+    "The Main isn't answering": "Isa Ijoo deebii hin kennu",
+    "Wait a minute: if the Main just reconnected to the Wi-Fi, Kimem finds it again by itself. Still nothing? Turn Wi-Fi off and on again on both devices. If that doesn't help, this Wi-Fi keeps devices apart: turn on the hotspot on the Main and join it from this device.": "Daqiiqaa tokko eegaa: Isa Ijoon Wi-Fi'tti irra deebi'ee yoo walitti hidhame, Kimem ofumaan irra deebi'ee argata. Ammas yoo hin argamne, meeshaalee lamaan irratti Wi-Fi cufaatii irra deebisaa banaa. Kun yoo hin gargaarre, Wi-Fi'n kun meeshaalee wal irraa fageessa: Isa Ijoo irratti hotspot banaa, achiis meeshaa kana irraa seenaa.",
     "The Main isn't showing up on this Wi-Fi": "Isa Ijoon Wi-Fi kana irratti hin mul'anne",
     "Check that Kimem is open on the Main and that it's on this same Wi-Fi. If it is, turn Wi-Fi off and on again on both devices: some routers stop devices from seeing each other until they reconnect.": "Kimem Isa Ijoo irratti banamuu fi Wi-Fi kana irra jiraachuu isaa mirkaneessaa. Yoo ta'e, meeshaalee lamaan irratti Wi-Fi cufaatii irra deebisaa banaa: routerri tokko tokko hanga meeshaaleen irra deebi'anii walitti hidhamanitti wal akka hin argine godhu.",
     "This Wi-Fi keeps devices apart, so they can't connect to each other. Turn on the hotspot on the Main, then join it from this device.": "Wi-Fi'n kun meeshaalee wal irraa fageessa; wal qunnamuu hin danda'an. Isa Ijoo irratti hotspot banaa, achiis meeshaa kana irraa seenaa.",
@@ -135,6 +141,9 @@ const T = {
     "That address is this device. Type the Main's address, or go back and pick Make this the Main.": "እቲ ኣድራሻ እዚ መሳርሒ ባዕሉ እዩ። ኣድራሻ እቲ ቀንዲ ጸሓፉ፣ ወይ ንድሕሪት ተመሊስኩም ነዚ ቀንዲ ግበሮ ዝብል ምረጹ።",
     "{name} is on this Wi-Fi, but can't be reached": "{name} ኣብዚ ዋይፋይ ኣሎ፤ ግን ክርከብ ኣይከኣለን",
     "The Main is on this Wi-Fi, but can't be reached": "እቲ ቀንዲ ኣብዚ ዋይፋይ ኣሎ፤ ግን ክርከብ ኣይከኣለን",
+    "{name} isn't answering": "{name} መልሲ ኣይህብን ዘሎ",
+    "The Main isn't answering": "እቲ ቀንዲ መልሲ ኣይህብን ዘሎ",
+    "Wait a minute: if the Main just reconnected to the Wi-Fi, Kimem finds it again by itself. Still nothing? Turn Wi-Fi off and on again on both devices. If that doesn't help, this Wi-Fi keeps devices apart: turn on the hotspot on the Main and join it from this device.": "ቁሩብ ተጸበዩ፤ እቲ ቀንዲ ምስ ዋይፋይ ዳግማይ እንተተራኺቡ ቅመም ባዕሉ ይረኽቦ። ሕጂ'ውን እንተዘይተረኺቡ ኣብ ክልቲኦም መሳርሒታት ዋይፋይ ኣጥፊእኩም መሊስኩም ኣወልዑ። እዚ እንተዘይሓጊዙ እዚ ዋይፋይ መሳርሒታት ይፈላልዮም፤ ኣብቲ ቀንዲ ሆትስፖት ኣወልዑ፣ ድሕሪኡ ካብዚ መሳርሒ ተጸንበርዎ።",
     "The Main isn't showing up on this Wi-Fi": "እቲ ቀንዲ ኣብዚ ዋይፋይ ኣይተራእየን",
     "Check that Kimem is open on the Main and that it's on this same Wi-Fi. If it is, turn Wi-Fi off and on again on both devices: some routers stop devices from seeing each other until they reconnect.": "ቅመም ኣብቲ ቀንዲ ክፉት ምዃኑን ኣብዚ ዋይፋይ ምህላዉን ኣረጋግጹ። እንተኾይኑ ኣብ ክልቲኦም መሳርሒታት ዋይፋይ ኣጥፊእኩም መሊስኩም ኣወልዑ፤ ገለ ራውተራት መሳርሒታት ደጊሞም ክሳብ ዝራኸቡ ንሓድሕዶም ከም ዘይረኣኣዩ ይገብሩ።",
     "This Wi-Fi keeps devices apart, so they can't connect to each other. Turn on the hotspot on the Main, then join it from this device.": "እዚ ዋይፋይ መሳርሒታት ይፈላልዮም፤ ንሓድሕዶም ክራኸቡ ኣይክእሉን። ኣብቲ ቀንዲ ሆትስፖት ኣወልዑ፣ ድሕሪኡ ካብዚ መሳርሒ ተጸንበርዎ።",
@@ -318,9 +327,10 @@ window.__shell = (raw) => {
     if (found.length) $("none").hidden = true;
     renderFound();
   } else if (e.t === "blocked") {
-    // The Main called out on this Wi-Fi but never answered: the router keeps devices apart.
+    // The Main called out on this Wi-Fi but never answered: it just changed address (Summit, 11 Dec: .81 → .107),
+    // or the router keeps devices apart (Zuuuu). Said as both, the first one fixes itself.
     if (found.length) return;
-    $("apart-title").textContent = e.name ? t("{name} is on this Wi-Fi, but can't be reached", { name: e.name }) : t("The Main is on this Wi-Fi, but can't be reached");
+    $("apart-title").textContent = e.name ? t("{name} isn't answering", { name: e.name }) : t("The Main isn't answering");
     $("apart").hidden = false;
     $("none").hidden = true;
   } else if (e.t === "wifi") {
@@ -401,7 +411,7 @@ window.__shell = (raw) => {
         : t("No Kimem at that address. Check the numbers on the Main's screen.");
     // Typed the right address and still nothing: most often the Wi-Fi keeps devices apart.
     if (e.why === "unreachable") {
-      $("apart-title").textContent = t("The Main is on this Wi-Fi, but can't be reached");
+      $("apart-title").textContent = t("The Main isn't answering");
       $("apart").hidden = false;
     }
   }
