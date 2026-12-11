@@ -23,6 +23,8 @@ const T = {
     "That address is this device. Type the Main's address, or go back and pick Make this the Main.": "ያ አድራሻ ይህ መሣሪያ ራሱ ነው። የዋናውን አድራሻ ይጻፉ፣ ወይም ወደ ኋላ ተመልሰው ይህን ዋና ያድርጉት የሚለውን ይምረጡ።",
     "{name} is on this Wi-Fi, but can't be reached": "{name} በዚህ ዋይፋይ ላይ አለ፤ ግን ማግኘት አልተቻለም",
     "The Main is on this Wi-Fi, but can't be reached": "ዋናው በዚህ ዋይፋይ ላይ አለ፤ ግን ማግኘት አልተቻለም",
+    "The Main isn't showing up on this Wi-Fi": "ዋናው በዚህ ዋይፋይ ላይ አልታየም",
+    "Check that Kimem is open on the Main and that it's on this same Wi-Fi. If it is, turn Wi-Fi off and on again on both devices: some routers stop devices from seeing each other until they reconnect.": "ቅመም በዋናው ላይ መከፈቱንና በዚሁ ዋይፋይ ላይ መሆኑን ያረጋግጡ። ከሆነ በሁለቱም መሣሪያዎች ላይ ዋይፋይን አጥፍተው እንደገና ያብሩ፤ አንዳንድ ራውተሮች መሣሪያዎች እንደገና እስኪገናኙ ድረስ እርስ በርስ እንዳይተያዩ ያደርጋሉ።",
     "This Wi-Fi keeps devices apart, so they can't connect to each other. Turn on the hotspot on the Main, then join it from this device.": "ይህ ዋይፋይ መሣሪያዎችን ያለያያል፤ እርስ በርስ መገናኘት አይችሉም። በዋናው ላይ ሆትስፖቱን ያብሩ፣ ከዚያ ከዚህ መሣሪያ ይቀላቀሉት።",
     "Join the Main's hotspot": "የዋናውን ሆትስፖት ይቀላቀሉ",
     Privacy: "ግላዊነት",
@@ -77,6 +79,8 @@ const T = {
     "That address is this device. Type the Main's address, or go back and pick Make this the Main.": "Teessoon sun meeshaa kana mataa isaati. Teessoo Isa Ijoo barreessi, ykn duubatti deebi'iitii Kana Isa Ijoo godhi filadhu.",
     "{name} is on this Wi-Fi, but can't be reached": "{name} Wi-Fi kana irra jira, garuu argachuun hin danda'amne",
     "The Main is on this Wi-Fi, but can't be reached": "Isa Ijoon Wi-Fi kana irra jira, garuu argachuun hin danda'amne",
+    "The Main isn't showing up on this Wi-Fi": "Isa Ijoon Wi-Fi kana irratti hin mul'anne",
+    "Check that Kimem is open on the Main and that it's on this same Wi-Fi. If it is, turn Wi-Fi off and on again on both devices: some routers stop devices from seeing each other until they reconnect.": "Kimem Isa Ijoo irratti banamuu fi Wi-Fi kana irra jiraachuu isaa mirkaneessaa. Yoo ta'e, meeshaalee lamaan irratti Wi-Fi cufaatii irra deebisaa banaa: routerri tokko tokko hanga meeshaaleen irra deebi'anii walitti hidhamanitti wal akka hin argine godhu.",
     "This Wi-Fi keeps devices apart, so they can't connect to each other. Turn on the hotspot on the Main, then join it from this device.": "Wi-Fi'n kun meeshaalee wal irraa fageessa; wal qunnamuu hin danda'an. Isa Ijoo irratti hotspot banaa, achiis meeshaa kana irraa seenaa.",
     "Join the Main's hotspot": "Hotspot Isa Ijoo seeni",
     Privacy: "Dhuunfaa",
@@ -131,6 +135,8 @@ const T = {
     "That address is this device. Type the Main's address, or go back and pick Make this the Main.": "እቲ ኣድራሻ እዚ መሳርሒ ባዕሉ እዩ። ኣድራሻ እቲ ቀንዲ ጸሓፉ፣ ወይ ንድሕሪት ተመሊስኩም ነዚ ቀንዲ ግበሮ ዝብል ምረጹ።",
     "{name} is on this Wi-Fi, but can't be reached": "{name} ኣብዚ ዋይፋይ ኣሎ፤ ግን ክርከብ ኣይከኣለን",
     "The Main is on this Wi-Fi, but can't be reached": "እቲ ቀንዲ ኣብዚ ዋይፋይ ኣሎ፤ ግን ክርከብ ኣይከኣለን",
+    "The Main isn't showing up on this Wi-Fi": "እቲ ቀንዲ ኣብዚ ዋይፋይ ኣይተራእየን",
+    "Check that Kimem is open on the Main and that it's on this same Wi-Fi. If it is, turn Wi-Fi off and on again on both devices: some routers stop devices from seeing each other until they reconnect.": "ቅመም ኣብቲ ቀንዲ ክፉት ምዃኑን ኣብዚ ዋይፋይ ምህላዉን ኣረጋግጹ። እንተኾይኑ ኣብ ክልቲኦም መሳርሒታት ዋይፋይ ኣጥፊእኩም መሊስኩም ኣወልዑ፤ ገለ ራውተራት መሳርሒታት ደጊሞም ክሳብ ዝራኸቡ ንሓድሕዶም ከም ዘይረኣኣዩ ይገብሩ።",
     "This Wi-Fi keeps devices apart, so they can't connect to each other. Turn on the hotspot on the Main, then join it from this device.": "እዚ ዋይፋይ መሳርሒታት ይፈላልዮም፤ ንሓድሕዶም ክራኸቡ ኣይክእሉን። ኣብቲ ቀንዲ ሆትስፖት ኣወልዑ፣ ድሕሪኡ ካብዚ መሳርሒ ተጸንበርዎ።",
     "Join the Main's hotspot": "ሆትስፖት እቲ ቀንዲ ተጸንበሩ",
     Privacy: "ብሕትውና",
@@ -222,10 +228,21 @@ function paint() {
   renderFound();
 }
 
+// Nothing found after 20 s on Wi-Fi: say what to do instead of "Searching…" for ever. A router that
+// keeps devices apart can block the Main's announcements too (Zuuuu, 10 and 11 Dec), so "blocked"
+// never comes; turning Wi-Fi off and on on both cleared it.
+let noneTimer = 0;
 function show(id) {
   for (const v of document.querySelectorAll(".view")) v.hidden = v.id !== id;
   native?.look(id === "join");
-  if (id === "join") setTimeout(() => $("addr").blur(), 0);
+  clearTimeout(noneTimer);
+  $("none").hidden = true;
+  if (id === "join") {
+    setTimeout(() => $("addr").blur(), 0);
+    noneTimer = setTimeout(() => {
+      if (!found.length && $("apart").hidden && info.wifi) $("none").hidden = false;
+    }, 20000);
+  }
 }
 
 function wifi() {
@@ -298,12 +315,14 @@ window.__shell = (raw) => {
   if (e.t === "found") {
     found = e.hubs || [];
     if (found.length) $("apart").hidden = true;
+    if (found.length) $("none").hidden = true;
     renderFound();
   } else if (e.t === "blocked") {
     // The Main called out on this Wi-Fi but never answered: the router keeps devices apart.
     if (found.length) return;
     $("apart-title").textContent = e.name ? t("{name} is on this Wi-Fi, but can't be reached", { name: e.name }) : t("The Main is on this Wi-Fi, but can't be reached");
     $("apart").hidden = false;
+    $("none").hidden = true;
   } else if (e.t === "wifi") {
     info.wifi = e.name || "";
     wifi();
@@ -395,6 +414,7 @@ $("scan").onclick = () => {
   native?.scan?.();
 };
 $("apart-wifi").onclick = () => native?.wifiList?.();
+$("none-wifi").onclick = () => native?.wifiList?.();
 $("go-cloud").onclick = () => native?.useCloud();
 $("main-go").onclick = () => native?.makeMain();
 $("resume-btn").onclick = () => native?.resume();
