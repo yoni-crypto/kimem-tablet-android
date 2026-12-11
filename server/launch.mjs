@@ -717,7 +717,9 @@ try {
   await new Promise(() => {});
 }
 const parts = [
-  keep("server", ["--max-old-space-size=512", path.join(app, "server.js")], {
+  // Small young-generation blocks (V8's default is 16 MB each, three of them): 30-40 MB less on a phone
+// where Android closes Kimem when memory runs short (the A32's log), for slightly more frequent tiny GCs.
+  keep("server", ["--max-old-space-size=512", "--max-semi-space-size=4", path.join(app, "server.js")], {
     cwd: app,
     env: { PORT: String(PORT), HOSTNAME: "0.0.0.0", DATABASE_POOL_SIZE: "4" },
   }),
