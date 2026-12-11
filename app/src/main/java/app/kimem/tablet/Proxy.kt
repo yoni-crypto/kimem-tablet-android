@@ -35,6 +35,11 @@ object Proxy {
     /** The Main answered on the Wi-Fi (or nobody knows otherwise yet). */
     @Volatile var lanOk = true
         private set
+    /** When kimem.app last said it runs the branch itself (the Main silent 3 minutes: power cut, no internet). */
+    @Volatile var coveredAt = 0L
+        private set
+    fun covered() = System.currentTimeMillis() - coveredAt < 45_000
+
     /** When a request last had to go through kimem.app (0: never this run). */
     @Volatile var relayedAt = 0L
         private set
@@ -195,6 +200,8 @@ object Proxy {
             c.setRequestProperty("x-relay-box", box)
             c.setRequestProperty("x-relay-key", key)
             c.outputStream.use { it.write(payload.toString().toByteArray()) }
+            if (c.responseCode == 503 && runCatching { JSONObject(c.errorStream.bufferedReader().readText()).optBoolean("covering") }.getOrDefault(false))
+                coveredAt = System.currentTimeMillis()
             if (c.responseCode != 200) {
                 Log.d(TAG, "proxy: kimem.app said ${c.responseCode} for ${req.path.take(60)}")
                 return reply(out, 502, "text/plain", ByteArray(0))

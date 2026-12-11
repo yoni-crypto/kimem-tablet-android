@@ -283,6 +283,10 @@ class MainActivity : Activity() {
         if (st != null) prefs.edit().putBoolean("mainActive", st.optString("mode") == "active").apply()
         val active = prefs.getBoolean("mainActive", true)
         return when {
+            // The Main can't be reached and kimem.app runs the branch meanwhile (the Main has been silent
+            // 3 minutes: a power cut took the router, the Main has no internet): work there until the
+            // Main is back, instead of waiting for it.
+            st == null && Proxy.covered() && ((o == cloud && okHere) || get("$cloud/api/ready", 4000) != null) -> cloud
             active -> m
             o == cloud && okHere -> cloud
             get("$cloud/api/ready", 4000) != null -> cloud
@@ -291,6 +295,9 @@ class MainActivity : Activity() {
             else -> m
         }
     }
+
+    /** On kimem.app because it covered for a silent Main (says "The Main is back" when it returns). */
+    private var coveredBefore = false
 
     /** Same page, from the other place (both have the same pages; staff sign in once on each). */
     private fun joinUse(to: String) {
@@ -305,7 +312,13 @@ class MainActivity : Activity() {
         }
         hideBar()
         // Say it in plain words: staff see the screen change and need to know nothing is wrong.
-        if (from != null && from != to) tell(if (to == BuildConfig.CLOUD) "Internet is back. Working on kimem.app again." else "No internet. Working on the restaurant's Main tablet now; nothing is lost.")
+        if (from != null && from != to) tell(when {
+            to == BuildConfig.CLOUD && Proxy.covered() -> "Can't reach the Main. Working on kimem.app for now; nothing is lost."
+            to == BuildConfig.CLOUD -> "Internet is back. Working on kimem.app again."
+            prefs.getBoolean("mainActive", true) && !Proxy.covered() && from == BuildConfig.CLOUD && coveredBefore -> "The Main is back. Working on it again."
+            else -> "No internet. Working on the restaurant's Main tablet now; nothing is lost."
+        })
+        coveredBefore = to == BuildConfig.CLOUD && Proxy.covered()
         open(to + path)
     }
 
@@ -1387,6 +1400,8 @@ class MainActivity : Activity() {
                 "Stop the Main" to "ዋናውን አቁም",
                 "This Wi-Fi keeps devices apart, so the Main can't be reached on it. Tap here and join the Main's hotspot." to "ይህ ዋይፋይ መሣሪያዎችን ያለያያል፤ በእሱ ዋናውን ማግኘት አይቻልም። እዚህ ይንኩና የዋናውን ሆትስፖት ይቀላቀሉ።",
                 "No internet. Working on the restaurant's Main tablet now; nothing is lost." to "ኢንተርኔት የለም። አሁን በምግብ ቤቱ ዋና ታብሌት ላይ እየሠራ ነው፤ ምንም አይጠፋም።",
+                "Can't reach the Main. Working on kimem.app for now; nothing is lost." to "ዋናውን ማግኘት አልተቻለም። ለጊዜው በ kimem.app ላይ እየሠራ ነው፤ ምንም አይጠፋም።",
+                "The Main is back. Working on it again." to "ዋናው ተመልሷል። እንደገና በእሱ ላይ እየሠራ ነው።",
                 "Internet is back. Working on kimem.app again." to "ኢንተርኔት ተመልሷል። እንደገና በ kimem.app ላይ እየሠራ ነው።",
                 "No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot." to "ኢንተርኔት የለም። የምግብ ቤቱን ዋና ታብሌት እየፈለግን ነው… ዋይፋዩ ከጠፋ እዚህ ይንኩና የዋናውን ሆትስፖት ይቀላቀሉ።",
                 "This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot." to "ይህ መሣሪያ ዋይፋይ ላይ አይደለም። እዚህ ይንኩና የምግብ ቤቱን ዋይፋይ ወይም የዋናውን ሆትስፖት ይቀላቀሉ።",
@@ -1432,6 +1447,8 @@ class MainActivity : Activity() {
                 "Stop the Main" to "Isa Ijoo dhaabi",
                 "This Wi-Fi keeps devices apart, so the Main can't be reached on it. Tap here and join the Main's hotspot." to "Wi-Fi'n kun meeshaalee wal irraa fageessa; isaan Isa Ijoo argachuun hin danda'amu. As tuqiitii hotspot Isa Ijoo seenaa.",
                 "No internet. Working on the restaurant's Main tablet now; nothing is lost." to "Interneetiin hin jiru. Amma taabileetii Ijoo mana nyaataa irratti hojjechaa jira; homtuu hin badu.",
+                "Can't reach the Main. Working on kimem.app for now; nothing is lost." to "Isa Ijoo argachuun hin danda'amne. Yeroof kimem.app irratti hojjechaa jira; homtuu hin badu.",
+                "The Main is back. Working on it again." to "Isni Ijoo deebi'eera. Ammas isa irratti hojjechaa jira.",
                 "Internet is back. Working on kimem.app again." to "Interneetiin deebi'eera. Ammas kimem.app irratti hojjechaa jira.",
                 "No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot." to "Interneetiin hin jiru. Taabileetii Ijoo mana nyaataa barbaadaa jirra… Wi-Fi'n yoo dhaame, as tuqiitii hotspot Isa Ijoo seenaa.",
                 "This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot." to "Meeshaan kun Wi-Fi irra hin jiru. As tuqiitii Wi-Fi mana nyaataa ykn hotspot Isa Ijoo seenaa.",
@@ -1477,6 +1494,8 @@ class MainActivity : Activity() {
                 "Stop the Main" to "ቀንዲ ኣቋርጽ",
                 "This Wi-Fi keeps devices apart, so the Main can't be reached on it. Tap here and join the Main's hotspot." to "እዚ ዋይፋይ መሳርሒታት ይፈላልዮም፤ ብእኡ ነቲ ቀንዲ ምርካብ ኣይከኣልን። ኣብዚ ጠውቑ እሞ ሆትስፖት እቲ ቀንዲ ተጸንበሩ።",
                 "No internet. Working on the restaurant's Main tablet now; nothing is lost." to "ኢንተርነት የለን። ሕጂ ኣብቲ ቀንዲ ታብሌት ቤት መግቢ ይሰርሕ ኣሎ፤ ዋላ ሓንቲ ኣይጠፍእን።",
+                "Can't reach the Main. Working on kimem.app for now; nothing is lost." to "ነቲ ቀንዲ ምርካብ ኣይተኻእለን። ንሕጂ ኣብ kimem.app ይሰርሕ ኣሎ፤ ዋላ ሓንቲ ኣይጠፍእን።",
+                "The Main is back. Working on it again." to "እቲ ቀንዲ ተመሊሱ። ከም ብሓድሽ ኣብኡ ይሰርሕ ኣሎ።",
                 "Internet is back. Working on kimem.app again." to "ኢንተርነት ተመሊሱ። ደጊም ኣብ kimem.app ይሰርሕ ኣሎ።",
                 "No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot." to "ኢንተርነት የለን። ነቲ ቀንዲ ታብሌት ቤት መግቢ ንደልዮ ኣለና… ዋይፋይ እንተጠፊኡ ኣብዚ ጠውቑ እሞ ሆትስፖት እቲ ቀንዲ ተጸንበሩ።",
                 "This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot." to "እዚ መሳርሒ ኣብ ዋይፋይ የለን። ኣብዚ ጠውቑ፡ ድሕሪኡ ምስ ዋይፋይ ቤት መግቢ ወይ ሆትስፖት እቲ ቀንዲ ተራኸቡ።",
