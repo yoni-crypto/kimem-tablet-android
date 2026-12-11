@@ -5,6 +5,7 @@
 
 const T = {
   am: {
+    "This is the Main: installing restarts Kimem here and the other devices wait about a minute. Best after closing.": "ይህ ዋናው ነው፤ መጫኑ ቅመምን እዚህ እንደገና ያስጀምራል፣ ሌሎቹ መሣሪያዎችም አንድ ደቂቃ ያህል ይጠብቃሉ። ከተዘጋ በኋላ ቢሆን ይመረጣል።",
     "Check for updates": "ዝማኔ ፈልግ",
     "Checking…": "በመፈለግ ላይ…",
     "Downloading the update: {done} of {total} MB": "ዝማኔውን በማውረድ ላይ፦ ከ{total} ሜባ {done}",
@@ -58,6 +59,7 @@ const T = {
     "this device's Kimem": "የዚህ መሣሪያ ቅመም",
   },
   om: {
+    "This is the Main: installing restarts Kimem here and the other devices wait about a minute. Best after closing.": "Kun Isa Ijooti: fe'uun Kimem as irra deebisee jalqabsiisa, meeshaaleen biroo daqiiqaa tokko eegu. Erga cufamee booda yoo ta'e wayya.",
     "Check for updates": "Haaromsa barbaadi",
     "Checking…": "Barbaadaa jira…",
     "Downloading the update: {done} of {total} MB": "Haaromsa buusaa jira: MB {total} keessaa {done}",
@@ -111,6 +113,7 @@ const T = {
     "this device's Kimem": "Kimem meeshaa kanaa",
   },
   ti: {
+    "This is the Main: installing restarts Kimem here and the other devices wait about a minute. Best after closing.": "እዚ እቲ ቀንዲ እዩ፤ ምጽዓኑ ንቅመም ኣብዚ ደጊሙ የጀምሮ፣ ካልኦት መሳርሒታት ድማ ኣስታት ሓንቲ ደቒቕ ይጽበዩ። ድሕሪ ምዕጻው እንተኾነ ይሓይሽ።",
     "Check for updates": "ሓድሽ ስሪት ድለ",
     "Checking…": "ይደሊ ኣሎ…",
     "Downloading the update: {done} of {total} MB": "ሓድሽ ስሪት ይወርድ ኣሎ፦ ካብ {total} ሜባ {done}",
@@ -326,7 +329,7 @@ window.__shell = (raw) => {
       else if (total) msg.textContent = `${t("Downloading the update: {done} of {total} MB", { done: mb(Number(e.done) || 0), total: mb(total) })} (${Math.floor(((Number(e.done) || 0) / total) * 100)}%)`;
       else msg.textContent = t("Starting…");
     } else if (e.state === "latest") msg.textContent = t("Kimem is up to date.");
-    else if (e.state === "ready") msg.textContent = t("Downloaded. Android now asks to install it: tap Install, then Open.");
+    else if (e.state === "ready") msg.textContent = `${t("Downloaded. Android now asks to install it: tap Install, then Open.")}${info.mode === "main" ? ` ${t("This is the Main: installing restarts Kimem here and the other devices wait about a minute. Best after closing.")}` : ""}`;
     else if (e.state === "offline") msg.textContent = t("Can't reach kimem.app. Check the internet and try again.");
     else msg.textContent = t("The update didn't download. Try again.");
   } else if (e.t === "full") {
