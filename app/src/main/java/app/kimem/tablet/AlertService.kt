@@ -181,7 +181,7 @@ class AlertService : Service() {
             val p = ctx.getSharedPreferences("app", MODE_PRIVATE)
             return when (p.getString("mode", "")) {
                 "main" -> LocalServer.ORIGIN
-                "join" -> p.getString("mainHost", null)?.let { Net.base(it, p.getInt("mainPort", LocalServer.PORT)) } ?: cloud(ctx)
+                "join" -> p.getString("mainHost", null)?.let { Proxy.ensure(ctx); Proxy.ORIGIN } ?: cloud(ctx)
                 else -> cloud(ctx)
             }
         }

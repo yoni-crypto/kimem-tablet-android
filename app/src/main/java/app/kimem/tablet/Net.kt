@@ -88,6 +88,8 @@ object Net {
 
     fun open(url: String): HttpURLConnection {
         val u = URL(url)
+        // Kimem on this device (the Main's server, the joined device's proxy): no network involved.
+        if (u.host == "127.0.0.1" || u.host == "localhost") return u.openConnection() as HttpURLConnection
         val n = if (isLocal(u.host)) wifi() else internet()
         return ((n?.let { runCatching { it.openConnection(u) }.getOrNull() }) ?: u.openConnection()) as HttpURLConnection
     }

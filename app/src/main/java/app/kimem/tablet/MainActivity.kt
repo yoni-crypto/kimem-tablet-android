@@ -80,6 +80,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Net.init(this)
+        Proxy.ensure(this)
         watchNetwork()
         discovery = Discovery(this, ::onDiscovery)
         updater = Updater(this) { main.post { if (!fullBusy) { updateReady = true; showBar() } } }
@@ -227,14 +228,21 @@ class MainActivity : Activity() {
     private var resume = false
 
     private fun openJoin() {
-        val m = mainOrigin() ?: return openStart()
+        val m = joinOrigin() ?: return openStart()
+        // From 1.67 a joined device's pages come through Kimem on the device itself (Proxy): the
+        // sign-ins made on the Main's Wi-Fi address come along, once.
+        if (!prefs.getBoolean("proxyCookies", false)) {
+            mainOrigin()?.let { carryCookies(it, Proxy.ORIGIN) }
+            prefs.edit().putBoolean("proxyCookies", true).apply()
+        }
         // A fresh start: the search that found it stops, the old "can't reach" bar goes.
         discovery.look(false)
         pageFailed = false
         // The Main only as the backup (kimem.app runs the restaurant): these pages come from kimem.app
         // until the Main takes over. The health check moves between the two (joinTarget).
         origin = if (prefs.getBoolean("mainActive", true)) m else BuildConfig.CLOUD
-        Net.pagesOnWifi(origin == m)
+        // The proxy picks the network for the Main itself (the Wi-Fi, or kimem.app over any internet).
+        Net.pagesOnWifi(false)
         keepAwake(tablet())
         open("$origin/app")
         startHealth()
@@ -256,6 +264,12 @@ class MainActivity : Activity() {
 
     private fun mainOrigin(): String? = prefs.getString("mainHost", null)?.let { Net.base(it, prefs.getInt("mainPort", LocalServer.PORT)) }
 
+    /** A joined device's pages went through kimem.app lately (the Wi-Fi keeps it from the Main). */
+    private fun relaying() = mode == "join" && System.currentTimeMillis() - Proxy.relayedAt < 120_000
+
+    /** Where a joined device's pages come from: Kimem on this device, which passes them to the Main (Proxy). */
+    private fun joinOrigin(): String? = prefs.getString("mainHost", null)?.let { Proxy.ORIGIN }
+
     /**
      * Joined: where the pages should come from now. The Main decides, so two places never take orders
      * at once: running the restaurant ("active") → the Main; only the backup → kimem.app, over the
@@ -263,7 +277,7 @@ class MainActivity : Activity() {
      * Null: stay where we are.
      */
     private fun joinTarget(o: String, okHere: Boolean): String? {
-        val m = mainOrigin() ?: return null
+        val m = joinOrigin() ?: return null
         val cloud = BuildConfig.CLOUD
         val st = if (o == m && !okHere) null else get("$m/api/box/local/status", 3000)?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf { it.optBoolean("box") }
         if (st != null) prefs.edit().putBoolean("mainActive", st.optString("mode") == "active").apply()
@@ -283,7 +297,7 @@ class MainActivity : Activity() {
         val from = origin
         val path = from?.takeIf { current.startsWith(it) }?.let { current.removePrefix(it) }?.takeIf { it.startsWith("/app") } ?: "/app"
         origin = to
-        Net.pagesOnWifi(to != BuildConfig.CLOUD)
+        Net.pagesOnWifi(false)
         misses = 0
         if (lost) {
             lost = false
@@ -401,7 +415,7 @@ class MainActivity : Activity() {
             override fun run() {
                 val o = origin ?: return
                 Thread {
-                    if (mode == "join") Net.pagesOnWifi(o != BuildConfig.CLOUD)
+                    if (mode == "join") Net.pagesOnWifi(false)
                     val ok = get("$o/api/ready", 4000) != null
                     val to = if (mode == "join") joinTarget(o, ok) else null
                     val lan = mode != "main" || Discovery.localAddresses().isNotEmpty()
@@ -440,7 +454,7 @@ class MainActivity : Activity() {
      */
     private val netChanged = Runnable {
         if (isDestroyed) return@Runnable
-        if (mode == "join") Net.pagesOnWifi(origin != null && origin != BuildConfig.CLOUD)
+        if (mode == "join") Net.pagesOnWifi(false)
         apart = false
         guessApart = false
         discovery.restart()
@@ -697,7 +711,8 @@ class MainActivity : Activity() {
         val o = origin ?: return@Runnable
         if (painted || waitingShown || !current.startsWith(o)) return@Runnable
         Thread {
-            val ok = get("$o/api/ready", 2500) != null
+            // Through kimem.app (Proxy) pages take a few seconds longer: that isn't the Main gone.
+            val ok = get("$o/api/ready", if (relaying()) 8000 else 2500) != null
             main.post {
                 if (ok || painted || waitingShown || origin != o) return@post
                 showWaiting(web)
@@ -1035,6 +1050,11 @@ class MainActivity : Activity() {
             // hotspot). Before 1.39 it opened in Chrome: "can't connect".
             val u = req.url
             if (u.scheme == "http" && Net.isLocal(u.host) && (if (u.port > 0) u.port else 80) == LocalServer.PORT) {
+                // Joined: through Kimem on this device (Proxy), which reaches the Main over the Wi-Fi or kimem.app.
+                if (mode == "join" && prefs.getString("mainHost", null) != null) {
+                    view.loadUrl(Proxy.ORIGIN + (u.encodedPath ?: "/") + (u.encodedQuery?.let { "?$it" } ?: ""))
+                    return true
+                }
                 if (mode != "main") return false
                 view.loadUrl(LocalServer.ORIGIN + (u.encodedPath ?: "/") + (u.encodedQuery?.let { "?$it" } ?: ""))
                 return true
@@ -1050,7 +1070,7 @@ class MainActivity : Activity() {
             if (url?.startsWith("http") == true) {
                 waitingShown = false
                 painted = false
-                main.postDelayed(slowPage, 5000)
+                main.postDelayed(slowPage, if (relaying()) 15_000 else 5000)
             }
         }
 
