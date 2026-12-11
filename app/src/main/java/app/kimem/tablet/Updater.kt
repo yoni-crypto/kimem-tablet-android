@@ -15,11 +15,12 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * App updates without the Play Store, and gentle on the restaurant's internet: kimem.app is asked a few
- * times a day, and a new APK is downloaded only on Wi-Fi while the device is charging (in practice at
- * night). It is kept only if its sha256 and signature check out; then [ready] puts "Update ready" in
- * the app's bar, and Android asks once more before installing. The pages themselves are never
- * downloaded: they come from the Main or kimem.app.
+ * App updates without the Play Store, and gentle on the restaurant's internet: kimem.app is asked every
+ * 30 minutes (a few hundred bytes), and a new APK comes down on Wi-Fi (the Main's big one only while
+ * charging, which it always is). It is kept only if its sha256 and signature check out; then [ready]
+ * puts "Update ready" in the app's bar, a notification says so outside the app, and Android asks once
+ * more before installing. The pages themselves are never downloaded: they come from the Main or
+ * kimem.app.
  */
 class Updater(private val context: Context, private val ready: () -> Unit) {
     private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
@@ -61,21 +62,28 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
         worker.scheduleWithFixedDelay({ check() }, 60, 30 * 60, TimeUnit.SECONDS)
     }
 
-    private fun mayDownload(): Boolean {
+    /** Wi-Fi; the full app (~53 MB, the Main's) also only while charging. The small one is a few MB. */
+    private fun mayDownload(kind: String): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return false
+        if (kind == "apk-lite") return true
         val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false
         return battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
     }
 
+    /**
+     * The screen of whoever is waiting on "Check for updates". A download the background check already
+     * started (it holds the lock) reports here too, so the person sees it move instead of nothing.
+     */
+    @Volatile private var watcher: ((Long, Long) -> Unit)? = null
+
     @Synchronized
     private fun check() {
         try {
-            if (System.currentTimeMillis() - prefs.getLong("checkedAt", 0) < 6 * 3_600_000L) return
             // Being made the Main: the full app comes down in front of them (fetchFull, with the bar), not here.
             if (BuildConfig.LITE && becomingMain()) return
-            if (!mayDownload()) return
+            if (!mayDownload(wanted())) return
             prefs.edit().putLong("checkedAt", System.currentTimeMillis()).apply()
             // The pages may hold the app on a Wi-Fi without internet (the Main's hotspot): updates go over
             // whatever really reaches kimem.app.
@@ -85,7 +93,7 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
             val m = manifest(http, kind) ?: (if (kind == "apk-lite") manifest(http, "apk") else null) ?: return
             val build = m.getInt("build")
             if (build <= BuildConfig.VERSION_CODE || build <= pendingApk) return
-            download(http, m)
+            download(http, m, watcher)
         } catch (e: Exception) {
             // No internet, kimem.app busy: next time.
             Log.i(TAG, "update check: ${e.message}")
@@ -142,6 +150,7 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
      */
     fun checkNow(progress: (Long, Long) -> Unit, done: (String) -> Unit) {
         Thread {
+            watcher = progress
             val result = synchronized(this) {
                 runCatching {
                     if (pendingApk > 0) return@runCatching "ready"
@@ -165,6 +174,7 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
                     if (got) "ready" else "failed"
                 }.getOrElse { Log.i(TAG, "update now: ${it.message}"); "failed" }
             }
+            watcher = null
             done(result)
         }.start()
     }
@@ -199,7 +209,7 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
                 val total = (if (body.contentLength() > 0) body.contentLength() + start else m.optLong("size", -1L))
                 var done = start
                 var told = 0L
-                progress?.invoke(done, total)
+                (progress ?: watcher)?.invoke(done, total)
                 body.byteStream().use { input ->
                     java.io.FileOutputStream(tmp, resumed).use { out ->
                         val buf = ByteArray(64 * 1024)
@@ -211,7 +221,7 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
                             val now = System.currentTimeMillis()
                             if (now - told > 300) {
                                 told = now
-                                progress?.invoke(done, total)
+                                (progress ?: watcher)?.invoke(done, total)
                             }
                         }
                     }
@@ -229,6 +239,7 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
             tmp.renameTo(apkFile)
             prefs.edit().putInt("apk", build).putString("apkVersion", m.getString("version")).putString("apkKind", kind).remove("partSha").apply()
             ready()
+            notifyReady(context)
             return true
         } catch (e: Exception) {
             // Dropped connection: the part stays, the next try carries on from it.
@@ -239,5 +250,31 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
 
     companion object {
         const val TAG = "KimemUpdater"
+        const val INSTALL = "installUpdate"
+        private const val CHANNEL = "updates"
+
+        /** "A Kimem update is ready", outside the app too; a tap opens Kimem and its install. */
+        fun notifyReady(ctx: Context) {
+            runCatching {
+                val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
+                nm.createNotificationChannel(android.app.NotificationChannel(CHANNEL, AlertService.say(ctx, "updates"), android.app.NotificationManager.IMPORTANCE_DEFAULT))
+                val main = ctx.getSharedPreferences("app", Context.MODE_PRIVATE).getString("mode", "") == "main"
+                val open = android.app.PendingIntent.getActivity(
+                    ctx, 9,
+                    Intent(ctx, MainActivity::class.java).putExtra(INSTALL, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+                )
+                val body = AlertService.say(ctx, if (main) "updateMain" else "updateBody")
+                val n = android.app.Notification.Builder(ctx, CHANNEL)
+                    .setSmallIcon(R.drawable.ic_notify)
+                    .setContentTitle(AlertService.say(ctx, "update"))
+                    .setContentText(body)
+                    .setStyle(android.app.Notification.BigTextStyle().bigText(body))
+                    .setContentIntent(open)
+                    .setAutoCancel(true)
+                    .build()
+                nm.notify("update", 9, n)
+            }.onFailure { Log.w(TAG, "update notification: ${it.message}") }
+        }
     }
 }

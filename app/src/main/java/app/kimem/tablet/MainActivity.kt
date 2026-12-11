@@ -149,8 +149,15 @@ class MainActivity : Activity() {
             }
         }
         openChosen()
-        main.post { openLink(intent); openAlert(intent) }
+        main.post { openLink(intent); openAlert(intent); openInstall(intent) }
         updater.start()
+    }
+
+    /** "A Kimem update is ready" tapped (Updater.notifyReady): straight to installing (or fetch it again if it's gone). */
+    private fun openInstall(i: Intent?) {
+        if (i?.getBooleanExtra(Updater.INSTALL, false) != true) return
+        i.removeExtra(Updater.INSTALL)
+        if (updater.pendingApk > 0) installApk() else checkUpdateNow()
     }
 
     /** A notification tapped (AlertService): its page, on the Kimem the alert came from (the Main or kimem.app). */
@@ -1199,6 +1206,7 @@ class MainActivity : Activity() {
         if (intent.getBooleanExtra(KeepAliveService.OPEN_BOX, false) && mode == "main" && origin == LocalServer.ORIGIN) open("${LocalServer.ORIGIN}/box")
         openLink(intent)
         openAlert(intent)
+        openInstall(intent)
     }
 
     /**

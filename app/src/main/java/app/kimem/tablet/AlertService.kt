@@ -219,6 +219,15 @@ class AlertService : Service() {
             "on" to mapOf("en" to "Kimem: you'll get new orders here", "am" to "ኪሜም: አዲስ ትዕዛዞች እዚህ ይደርስዎታል", "om" to "Kimem: ajajni haaraan asitti isin ga'a", "ti" to "ኪሜም: ሓደሽቲ ትእዛዛት ኣብዚ ይበጽሑኹም"),
             "channel" to mapOf("en" to "Orders and alerts", "am" to "ትዕዛዞች እና ማሳወቂያዎች", "om" to "Ajajaa fi beeksisa", "ti" to "ትእዛዛትን መተሓሳሰብታትን"),
             "quiet" to mapOf("en" to "Kimem listening", "am" to "ኪሜም እየጠበቀ ነው", "om" to "Kimem dhaggeeffachaa jira", "ti" to "ኪሜም ይጽበ ኣሎ"),
+            "updates" to mapOf("en" to "App updates", "am" to "የመተግበሪያ ማሻሻያዎች", "om" to "Fooyya'iinsa appii", "ti" to "ምምሕያሽ ኣፕ"),
+            "update" to mapOf("en" to "A Kimem update is ready", "am" to "አዲስ የቅመም ማሻሻያ ዝግጁ ነው", "om" to "Fooyya'iinsi Kimem qophaa'eera", "ti" to "ሓድሽ ምምሕያሽ ቅመም ድሉው እዩ"),
+            "updateBody" to mapOf("en" to "Tap to install.", "am" to "ለመጫን ይንኩ።", "om" to "Fe'uuf tuqi.", "ti" to "ንምጽዓን ጠውቑ።"),
+            "updateMain" to mapOf(
+                "en" to "Tap to install. This is the Main: installing restarts Kimem here and the other devices wait about a minute. Best after closing.",
+                "am" to "ለመጫን ይንኩ። ይህ ዋናው መሣሪያ ነው፤ መጫን ቅመምን እዚህ እንደገና ያስጀምራል፣ ሌሎቹ መሣሪያዎች አንድ ደቂቃ ያህል ይጠብቃሉ። ከተዘጋ በኋላ ቢሆን ይሻላል።",
+                "om" to "Fe'uuf tuqi. Kun Meeshaa Ijoo dha: fe'uun Kimem asitti irra deebisee jalqaba, meeshaaleen biroo daqiiqaa tokko eeggatu. Erga cufamee booda yoo ta'e wayya.",
+                "ti" to "ንምጽዓን ጠውቑ። እዚ ቀንዲ መሳርሒ እዩ፤ ምጽዓን ቅመም ኣብዚ ዳግማይ የበግሶ፣ እቶም ካልኦት መሳርሒታት ሓደ ደቒቕ ዝኣክል ይጽበዩ። ድሕሪ ምዕጻው እንተኾነ ይበልጽ።",
+            ),
         )
 
         fun say(ctx: Context, key: String) = TEXT[key]?.let { it[lang(ctx)] ?: it["en"] } ?: key
