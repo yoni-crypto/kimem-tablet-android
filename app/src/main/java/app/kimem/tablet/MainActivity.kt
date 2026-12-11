@@ -685,6 +685,27 @@ class MainActivity : Activity() {
 
     /** The "can't connect" screen is up (not one of Kimem's pages). */
     private var waitingShown = false
+    /** The page now loading has shown something (its first paint), or ended. */
+    private var painted = true
+
+    /**
+     * A page from a Main that went silent: Android waits about 20 s before it gives up, and the screen
+     * stays white all that time (Summit, 11 Dec, when the Main dropped off the Wi-Fi). After 5 s with
+     * nothing on screen, one quick look: no answer, and the waiting screen says so at once.
+     */
+    private val slowPage = Runnable {
+        val o = origin ?: return@Runnable
+        if (painted || waitingShown || !current.startsWith(o)) return@Runnable
+        Thread {
+            val ok = get("$o/api/ready", 2500) != null
+            main.post {
+                if (ok || painted || waitingShown || origin != o) return@post
+                showWaiting(web)
+                misses = 1
+                healthResult(false)
+            }
+        }.start()
+    }
 
     private fun showWaiting(view: WebView) {
         pageFailed = true
@@ -1025,10 +1046,22 @@ class MainActivity : Activity() {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             current = url ?: ""
-            if (url?.startsWith("http") == true) waitingShown = false
+            main.removeCallbacks(slowPage)
+            if (url?.startsWith("http") == true) {
+                waitingShown = false
+                painted = false
+                main.postDelayed(slowPage, 5000)
+            }
+        }
+
+        override fun onPageCommitVisible(view: WebView, url: String?) {
+            painted = true
+            main.removeCallbacks(slowPage)
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            painted = true
+            main.removeCallbacks(slowPage)
             // The bar is decided for the page now showing: Back to the start page left the Main's "No Wi-Fi"
             // bar over its "Check for updates" (it was decided while the old page was still up).
             if (!waitingShown) { if (lost) showBar() else hideBar() }
