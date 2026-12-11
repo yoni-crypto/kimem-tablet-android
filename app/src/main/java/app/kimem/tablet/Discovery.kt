@@ -36,7 +36,16 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
     private val found = ConcurrentHashMap<String, JSONObject>()
     private val queue = ArrayDeque<NsdServiceInfo>()
     private var resolving = false
-    private val pool = Executors.newFixedThreadPool(48)
+    private val pool = Executors.newFixedThreadPool(8)
+    /**
+     * The whole-network sweep knocks on 254 addresses, so it goes 3 at a time. Up to 1.64 it was 48
+     * at a time, on up to 3 networks, every 15 s: at Summit (11 Dec) the Samsung tablet's network
+     * monitor overflowed (ENOBUFS) and the Wi-Fi dropped 8-12 s after every connect, for as long as
+     * "Find the Main" was open. It looks like a network scan to routers too.
+     */
+    private val sweepPool = Executors.newFixedThreadPool(3)
+    @Volatile private var lookingSince = 0L
+    @Volatile private var lastSweep = 0L
     @Volatile private var sweeping = false
     @Volatile private var calling: Thread? = null
     /** Addresses already checked from a broadcast, and when (asked again after a minute). */
@@ -217,16 +226,23 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
         sweepLoop()
     }
 
-    /** While looking: the hotspot's own address every 3 s, the whole network every 15 s. */
+    /**
+     * While looking: the hotspot's own address every 3 s. The whole network only as a last resort:
+     * after 10 s with nothing heard, and then at most every 2 minutes.
+     */
     @Volatile private var round = 0
 
     private fun sweepLoop() {
         // One loop per search: a restart ends the old loop instead of running two side by side.
         val mine = ++round
+        lookingSince = System.currentTimeMillis()
         Thread {
-            var n = 0
             while (synchronized(this) { discovery != null } && round == mine) {
-                if (n++ % 5 == 0) sweep() else gateway()?.let { check(it, PORT_DEFAULT) }
+                val now = System.currentTimeMillis()
+                if (found.isEmpty() && now - lookingSince >= 10_000 && now - lastSweep >= 120_000) {
+                    lastSweep = now
+                    sweep()
+                } else gateway()?.let { check(it, PORT_DEFAULT) }
                 Thread.sleep(3000)
             }
         }.start()
@@ -244,8 +260,11 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
             wifi.dhcpInfo?.gateway?.takeIf { it != 0 }?.let { g -> prefixes += "${g and 0xff}.${g shr 8 and 0xff}.${g shr 16 and 0xff}" }
             for (a in localAddresses()) prefixes += a.substringBeforeLast('.')
             val mine = localAddresses().toSet()
-            val jobs = prefixes.take(3).flatMap { p -> (1..254).map { "$p.$it" } }.filter { it !in mine }.map { host ->
-                pool.submit {
+            // This Wi-Fi only (the hotspot's or this device's own network), not every network it has.
+            val jobs = prefixes.take(1).flatMap { p -> (1..254).map { "$p.$it" } }.filter { it !in mine }.map { host ->
+                sweepPool.submit {
+                    // Found by its announcement meanwhile, or the search stopped: no more knocking.
+                    if (found.isNotEmpty() || synchronized(this@Discovery) { discovery == null }) return@submit
                     val st = status(host, PORT_DEFAULT) ?: return@submit
                     val name = nameOf(st)
                     val id = idOf(st)
@@ -253,7 +272,7 @@ class Discovery(context: Context, private val emit: (JSONObject) -> Unit) {
                     send()
                 }
             }
-            for (j in jobs) runCatching { j.get(5, TimeUnit.SECONDS) }
+            for (j in jobs) runCatching { j.get(60, TimeUnit.SECONDS) }
         } finally {
             sweeping = false
         }
