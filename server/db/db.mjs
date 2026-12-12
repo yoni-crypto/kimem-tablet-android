@@ -148,7 +148,7 @@ function watchListen(conn, m) {
 }
 
 /** The answer as the client expects it: our extra CloseComplete / ReadyForQuery out, notifications routed. */
-function deliver(job, out) {
+function deliver(job, out, guest = false) {
   const keep = [];
   const ms = [];
   let i = 0;
@@ -173,10 +173,24 @@ function deliver(job, out) {
       for (const c of conns) if (c.listens.has(channel) && !c.sock.destroyed) c.sock.write(m);
       continue;
     }
+    // Ran inside another client's open transaction (see pump): to this client the session is idle,
+    // as it would be on its own connection. Told "in a transaction", the Kimem server's driver
+    // refuses the answer (UNSAFE_TRANSACTION: the barman's Accept at Goro, 12 Dec).
+    if (guest && m[0] === 0x5a && m.length === 6 && m[5] === 0x54 /* T */) {
+      keep.push(Buffer.from([0x5a, 0, 0, 0, 5, 0x49 /* I */]));
+      continue;
+    }
     keep.push(m);
   }
   if (i < out.length) keep.push(out.subarray(i));
   if (keep.length && !job.conn.sock.destroyed) job.conn.sock.write(Buffer.concat(keep));
+}
+
+/** A client's request that begins a transaction (postgres.js sends "begin" as a simple query). */
+function opensTransaction(job) {
+  if (job.startup || job.msg[0] !== 0x51 /* Q */) return false;
+  const text = job.msg.subarray(5, 40).toString("utf8").trimStart().toLowerCase();
+  return text.startsWith("begin") || text.startsWith("start transaction");
 }
 
 let retry = null;
@@ -195,7 +209,14 @@ async function pump() {
             retry ??= setTimeout(() => ((retry = null), pump()), wait);
             break;
           }
-          k = 0; // it went quiet: the others go on (inside its open transaction)
+          // It went quiet (waiting on one of its own other connections): the others go on inside its
+          // open transaction, but nobody starts a transaction of their own in there. Two
+          // transactions merged into one made one's error undo the other's work.
+          k = queue.findIndex((q) => !opensTransaction(q));
+          if (k < 0) {
+            retry ??= setTimeout(() => ((retry = null), pump()), 20);
+            break;
+          }
         }
       }
       const job = queue.splice(k, 1)[0];
@@ -209,8 +230,11 @@ async function pump() {
       }
       const out = Buffer.concat(parts);
       if (DEBUG) console.error(`#${job.conn.id} in[${[...frameTypes(job.msg)].join("")}] out[${[...frameTypes(out)].join("")}]`);
-      deliver(job, out);
-      if (!job.startup && db.isInTransaction()) {
+      deliver(job, out, !!owner && owner !== job.conn);
+      // A new connection starting up changes nothing: it used to clear the owner mid-transaction,
+      // and the next guest then saw "in a transaction" and rolled the owner's work back.
+      if (job.startup) continue;
+      if (db.isInTransaction()) {
         if (owner !== job.conn && owner) console.error(`client #${job.conn.id} ran inside client #${owner.id}'s transaction`);
         owner = owner ?? job.conn;
         ownerIdle = Date.now();
