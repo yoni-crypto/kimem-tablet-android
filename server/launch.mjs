@@ -535,6 +535,7 @@ async function stopLeftovers() {
 
 const UPDATE_FILE = path.join(DATA, "update-now");
 const RESULT_FILE = path.join(DATA, "update-result.json");
+const PREPARED_FILE = path.join(DATA, "update-ready");
 let updating = false;
 
 function result(version, ok, why = "", detail = "") {
@@ -614,8 +615,14 @@ async function update(asked) {
   if (!token) return say("update: not paired yet");
   const headers = { Authorization: `Bearer ${token}` };
   const check = await fetch(`${CLOUD}/api/box/image?os=android&check=1`, { headers, signal: AbortSignal.timeout(30_000) }).catch(() => null);
-  const want = String((await check?.json().catch(() => ({})))?.version ?? "").replace(/[^\w.-]/g, "");
-  if (!check?.ok || !want) return say("update: kimem.app not reachable");
+  let want = String((await check?.json().catch(() => ({})))?.version ?? "").replace(/[^\w.-]/g, "");
+  // No internet: the version downloaded ahead of time (prepare below) is put in place all the same.
+  if (!check?.ok || !want) {
+    const ready = prepared();
+    if (!ready) return say("update: kimem.app not reachable, nothing downloaded ahead");
+    say(`update: kimem.app not reachable, using ${ready} downloaded ahead`);
+    want = ready;
+  }
   if (want === version) return asked && say(`update: already on ${version}`);
   // A version that failed here is tried again only when asked ("Try again" on kimem.app), not nightly.
   const last = (() => {
@@ -641,6 +648,8 @@ async function update(asked) {
   }
   say(`update: ${version} -> ${want}${asked ? " (asked on kimem.app)" : ""}`);
   const dir = path.join(APPS, want);
+  // Downloaded ahead already: straight to putting it in place.
+  if (prepared() !== want)
   try {
     const { file } = await download("", headers, path.join(HOME, "update.tar.gz"));
     fs.rmSync(`${dir}.part`, { recursive: true, force: true });
@@ -667,10 +676,63 @@ async function update(asked) {
   fs.writeFileSync(path.join(APPS, "current"), want);
   fs.writeFileSync(path.join(DATA, "updated-from"), version);
   result(want, true);
+  fs.rmSync(PREPARED_FILE, { force: true });
   // Keeps this version and the one before it; older ones go.
   for (const v of fs.readdirSync(APPS)) if (v !== want && v !== version && v !== "current") fs.rmSync(path.join(APPS, v), { recursive: true, force: true });
   say(`update: ${want} ready, starting again`);
   stopAll(0);
+}
+
+/** A newer version already downloaded and unpacked (by prepare), or null. */
+function prepared() {
+  const v = read(PREPARED_FILE).replace(/[^\w.-]/g, "");
+  return v && v > version && fs.existsSync(path.join(APPS, v, "package.json")) ? v : null;
+}
+
+/**
+ * Downloads a new version as soon as kimem.app has it, without putting it in place, so "Update now"
+ * and the night update work even when the internet is down at that moment (12 Dec, Goro).
+ */
+async function prepare() {
+  if (updating || stopping) return;
+  const token = await queryOne("select token from kimem_node").catch(() => null);
+  if (!token) return;
+  const headers = { Authorization: `Bearer ${token}` };
+  const check = await fetch(`${CLOUD}/api/box/image?os=android&check=1`, { headers, signal: AbortSignal.timeout(30_000) }).catch(() => null);
+  const want = String((await check?.json().catch(() => ({})))?.version ?? "").replace(/[^\w.-]/g, "");
+  if (!check?.ok || !want || want <= version || prepared() === want) return;
+  const free = (() => {
+    try {
+      const st = fs.statfsSync(HOME);
+      return st.bavail * st.bsize;
+    } catch {
+      return Infinity;
+    }
+  })();
+  if (free < 400 << 20) return;
+  updating = true;
+  const dir = path.join(APPS, want);
+  try {
+    say(`update: downloading ${want} ahead`);
+    const { file } = await download("", headers, path.join(HOME, "update.tar.gz"));
+    fs.rmSync(`${dir}.part`, { recursive: true, force: true });
+    await untar(file, `${dir}.part`);
+    if (!fs.existsSync(path.join(`${dir}.part`, "package.json"))) throw new Error("the download isn't Kimem");
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.renameSync(`${dir}.part`, dir);
+    fs.rmSync(file, { force: true });
+    fs.rmSync(`${file}.version`, { force: true });
+    // Only the newest one downloaded ahead is kept.
+    const old = read(PREPARED_FILE).replace(/[^\w.-]/g, "");
+    if (old && old !== want && old !== version) fs.rmSync(path.join(APPS, old), { recursive: true, force: true });
+    fs.writeFileSync(PREPARED_FILE, want);
+    say(`update: ${want} ready for "Update now"`);
+  } catch (e) {
+    fs.rmSync(`${dir}.part`, { recursive: true, force: true });
+    say("update: downloading ahead stopped:", e.message);
+  } finally {
+    updating = false;
+  }
 }
 
 function stopAll(code) {
@@ -727,6 +789,9 @@ const parts = [
 ];
 say(`kimem ${version} starting on ${PORT}`);
 setInterval(() => void updates(), 30_000).unref();
+// A new version is looked for every 10 minutes (one small request) and downloaded once.
+setTimeout(() => void prepare(), 120_000).unref();
+setInterval(() => void prepare(), 600_000).unref();
 
 // Just updated: the new version must answer within 3 minutes, or the one before it comes back.
 const from = read(path.join(DATA, "updated-from"));

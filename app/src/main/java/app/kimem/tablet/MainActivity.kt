@@ -106,6 +106,7 @@ class MainActivity : Activity() {
             webChromeClient = Chrome()
         }
         CookieManager.getInstance().setAcceptCookie(true)
+        forgetPhoneLang()
 
         bar = TextView(this).apply {
             visibility = View.GONE
@@ -312,11 +313,8 @@ class MainActivity : Activity() {
         }
         hideBar()
         // Say it in plain words: staff see the screen change and need to know nothing is wrong.
-        // The language picked on the Main's pages comes along (kimem.app showed English on 12 Dec).
-        if (from != null && from != to) {
-            val cm = CookieManager.getInstance()
-            cm.getCookie(from)?.split(";")?.map { it.trim() }?.firstOrNull { it.startsWith("kimem-lang=") }?.let { cm.setCookie(to, "$it; Path=/; Max-Age=31536000") }
-        }
+        // The language comes along: open() puts this device's language on the other place too.
+        rememberLang()
         if (from != null && from != to) tell(when {
             to == BuildConfig.CLOUD && Proxy.covered() -> "Can't reach the Main. Working on kimem.app for now; nothing is lost."
             to == BuildConfig.CLOUD -> "Internet is back. Working on kimem.app again."
@@ -399,15 +397,22 @@ class MainActivity : Activity() {
         startHealth()
     }
 
-    /** Opens one of Kimem's pages, in the language picked on the start page unless Kimem already has one. */
+    /**
+     * Opens one of Kimem's pages in this device's language: one just tapped on the start page, else the
+     * one this device last had in Kimem (it follows the device to the Main, kimem.app and back), else
+     * none, so the branch's own language shows. Before 1.70 the phone's language (English) was written
+     * wherever Kimem had none yet: new devices showed English at an Amharic branch, and devices changed
+     * language after an update or a move between the Main and kimem.app (12 Dec, Goro).
+     */
     private fun open(url: String) {
         val o = origin ?: return web.loadUrl(url)
-        val l = prefs.getString("lang", "") ?: ""
-        val cookies = CookieManager.getInstance()
-        if (l.isNotEmpty() && (prefs.getBoolean("langPicked", false) || cookies.getCookie(o)?.contains("kimem-lang=") != true)) {
-            cookies.setCookie(o, "kimem-lang=$l; Path=/; Max-Age=31536000")
-            prefs.edit().putBoolean("langPicked", false).apply()
+        val picked = prefs.getBoolean("langPicked", false)
+        val want = (if (picked) prefs.getString("lang", "") else prefs.getString("kimemLang", "")) ?: ""
+        if (want in KIMEM_LANGS && langAt(o) != want) {
+            CookieManager.getInstance().setCookie(o, "kimem-lang=$want; Path=/; Max-Age=31536000")
+            CookieManager.getInstance().flush()
         }
+        if (picked) prefs.edit().putBoolean("langPicked", false).putString("kimemLang", want).apply()
         lastGood = null
         freshHistory = true
         web.loadUrl(url)
@@ -795,10 +800,39 @@ class MainActivity : Activity() {
         web.evaluateJavascript("(function(m){if(m)m.innerHTML=${JSONObject.quote(waitBody())}})(document.getElementById('m'))", null)
     }
 
+    private val KIMEM_LANGS = listOf("en", "am", "om", "ti")
+
+    private fun langAt(o: String): String? =
+        CookieManager.getInstance().getCookie(o)?.split(";")?.map { it.trim() }?.firstOrNull { it.startsWith("kimem-lang=") }?.substringAfter("=")
+
+    /** The language Kimem shows on this device, remembered for the other places its pages come from. */
+    private fun rememberLang() {
+        val o = origin ?: return
+        if (!current.startsWith(o)) return
+        val l = langAt(o) ?: return
+        if (l in KIMEM_LANGS && l != prefs.getString("kimemLang", "")) prefs.edit().putString("kimemLang", l).apply()
+    }
+
+    /**
+     * Once, on 1.70: an English that only came from the phone's language (written by the app before 1.70,
+     * never picked) goes, so the branch's language shows. Someone who really wanted English picks it once more.
+     */
+    private fun forgetPhoneLang() {
+        if (prefs.getBoolean("langFix170", false)) return
+        val cm = CookieManager.getInstance()
+        if (prefs.getString("lang", "") == "en") {
+            for (o in listOfNotNull(BuildConfig.CLOUD, Proxy.ORIGIN, LocalServer.ORIGIN, mainOrigin())) {
+                if (langAt(o) == "en") cm.setCookie(o, "kimem-lang=; Path=/; Max-Age=0")
+            }
+            cm.flush()
+        }
+        prefs.edit().putBoolean("langFix170", true).apply()
+    }
+
     private fun barLang(): String {
         val fromKimem = origin?.let { CookieManager.getInstance().getCookie(it) }
             ?.split(";")?.map { it.trim() }?.firstOrNull { it.startsWith("kimem-lang=") }?.substringAfter("=")
-        return fromKimem ?: prefs.getString("lang", "")?.ifEmpty { null } ?: resources.configuration.locales[0].language
+        return fromKimem ?: prefs.getString("kimemLang", "")?.ifEmpty { null } ?: prefs.getString("lang", "")?.ifEmpty { null } ?: resources.configuration.locales[0].language
     }
 
     // ------------------------------------------------------------------------------------------------
@@ -974,6 +1008,8 @@ class MainActivity : Activity() {
     private fun checkUpdateNow() {
         if (updateBusy || fullBusy) return
         updateBusy = true
+        // On the Main, Kimem itself updates too: a version downloaded ahead goes in even without internet.
+        if (mode == "main") runCatching { java.io.File(filesDir, "kimem/data/update-now").writeText(System.currentTimeMillis().toString()) }
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val say = { e: JSONObject -> if (current.startsWith(START_ORIGIN)) web.evaluateJavascript("window.__shell&&window.__shell(${JSONObject.quote(e.put("t", "update").toString())})", null) }
         say(JSONObject().put("state", "checking"))
@@ -1107,6 +1143,7 @@ class MainActivity : Activity() {
             }
             // The start page's "On Wi-Fi" line, from what the device says now (not only at load).
             if (url?.startsWith(START_ORIGIN) == true) sendWifi()
+            rememberLang()
             // Just signed in (on kimem.app or the Main): alerts start now, not at the next app open.
             if (url?.startsWith(BuildConfig.CLOUD) == true || url?.startsWith(AlertService.base(this@MainActivity)) == true) startAlerts()
             else if (url?.startsWith("http") == true) {
