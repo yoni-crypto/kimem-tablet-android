@@ -312,6 +312,11 @@ class MainActivity : Activity() {
         }
         hideBar()
         // Say it in plain words: staff see the screen change and need to know nothing is wrong.
+        // The language picked on the Main's pages comes along (kimem.app showed English on 12 Dec).
+        if (from != null && from != to) {
+            val cm = CookieManager.getInstance()
+            cm.getCookie(from)?.split(";")?.map { it.trim() }?.firstOrNull { it.startsWith("kimem-lang=") }?.let { cm.setCookie(to, "$it; Path=/; Max-Age=31536000") }
+        }
         if (from != null && from != to) tell(when {
             to == BuildConfig.CLOUD && Proxy.covered() -> "Can't reach the Main. Working on kimem.app for now; nothing is lost."
             to == BuildConfig.CLOUD -> "Internet is back. Working on kimem.app again."
@@ -646,8 +651,6 @@ class MainActivity : Activity() {
             n != null && !lost -> Triple(s(n.first), INK, ACCENT_SOFT)
             lost && mode == "main" -> Triple(s("Kimem on this device is starting again…"), INK, WARN_SOFT)
             lost && mode == "cloud" && !offWifi() -> Triple(s("No internet. Kimem opens again by itself when it's back. Tap to try now."), BAD, BAD_SOFT)
-            lost && mode == "join" && apart && !offWifi() -> Triple(s("Can't reach the Main on this Wi-Fi. Wait a minute, or turn Wi-Fi off and on on both devices. Tap here to join the Main's hotspot."), BAD, BAD_SOFT)
-            lost && mode == "join" && guessApart && !offWifi() -> Triple(s("Can't reach the Main. Check that it's on. If it is, tap here and join the Main's hotspot."), BAD, BAD_SOFT)
             lost && mode == "join" && origin == BuildConfig.CLOUD && !offWifi() -> Triple(s("No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot."), BAD, BAD_SOFT)
             lost && offWifi() -> Triple(s("This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot."), BAD, BAD_SOFT)
             lost -> Triple(s("Can't reach the Main. Looking for it… Tap to try now."), BAD, BAD_SOFT)
@@ -671,7 +674,9 @@ class MainActivity : Activity() {
 
     private fun barTapped() {
         when {
-            lost && mode != "main" && (offWifi() || apart || guessApart) -> openWifi()
+            // Off Wi-Fi is the one thing only a person can fix. A Main that doesn't answer is Kimem's job:
+            // it keeps trying over the Wi-Fi and through kimem.app (Proxy), so a tap just tries again now.
+            lost && mode != "main" && offWifi() -> openWifi()
             // Try again now, on the spot. (Before 1.49 this opened "Find the Main", one more searching
             // screen staff didn't know how to leave.) Finding a Main at a new address is automatic.
             lost && mode != "main" -> { bar.text = s("Trying again…"); retryNow() }
@@ -773,8 +778,6 @@ class MainActivity : Activity() {
         val (title, detail, buttons) = when {
             mode == "main" -> Triple("Kimem on this device is starting…", "It opens by itself in a few seconds.", listOf(retry))
             mode == "join" && offWifi() -> Triple("This device isn't on Wi-Fi", "The Main is reached over the restaurant's Wi-Fi or the Main's hotspot. Join one of them and Kimem opens by itself.", listOfNotNull(wifi, retry, cloud))
-            mode == "join" && apart -> Triple("Can't reach the Main on this Wi-Fi", "Wait a minute: if the Main just reconnected, Kimem finds it by itself. Still nothing? Turn Wi-Fi off and on on both devices, or join the Main's hotspot.", listOfNotNull(retry, wifi, cloud))
-            mode == "join" && guessApart -> Triple("Can't reach the Main", "Check that the Main is on and on this Wi-Fi. If it is, this Wi-Fi may keep devices apart: join the Main's hotspot instead.", listOfNotNull(retry, wifi, cloud))
             mode == "join" && lost -> Triple("Can't reach the Main", "Check that the Main is on and on the same Wi-Fi as this device. Kimem keeps looking and opens by itself when it answers.", listOfNotNull(retry, wifi, cloud))
             mode == "cloud" && !internet -> Triple("No internet", "Kimem opens again by itself when the internet is back.", listOf(wifi, retry))
             mode == "cloud" && lost -> Triple("kimem.app isn't answering", "It's usually back within a minute. This page opens by itself.", listOf(retry))
