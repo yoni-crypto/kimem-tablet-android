@@ -1203,10 +1203,56 @@ class MainActivity : Activity() {
         override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
             files?.onReceiveValue(null)
             files = cb
-            val ok = runCatching { startActivityForResult(params.createIntent(), PICK) }.isSuccess
-            if (!ok) files = null
-            return ok
+            pickParams = params
+            // "Take a photo" (capture): the camera itself. Android's chooser ignores capture and opened
+            // the gallery, so staff had to find the camera from there (13 Dec).
+            if (params.isCaptureEnabled) {
+                if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    if (takePhoto()) return true
+                } else {
+                    requestPermissions(arrayOf(android.Manifest.permission.CAMERA), CAMERA_ASK)
+                    return true
+                }
+            }
+            return openPicker(params)
         }
+    }
+
+    private var pickParams: WebChromeClient.FileChooserParams? = null
+    private var shotUri: Uri? = null
+
+    private fun openPicker(params: WebChromeClient.FileChooserParams?): Boolean {
+        val ok = params != null && runCatching { startActivityForResult(params.createIntent(), PICK) }.isSuccess
+        if (!ok) {
+            files?.onReceiveValue(null)
+            files = null
+        }
+        return ok
+    }
+
+    /** The camera app takes the photo into a file of ours, which goes to the page. */
+    private fun takePhoto(): Boolean = runCatching {
+        val dir = java.io.File(cacheDir, "shots").apply { mkdirs() }
+        dir.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 3_600_000L }?.forEach { it.delete() }
+        val f = java.io.File(dir, "shot-${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(this, "$packageName.files", f)
+        shotUri = uri
+        val i = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+            .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivityForResult(i, SHOT)
+        true
+    }.getOrDefault(false)
+
+    @Deprecated("Plain Activity")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == CAMERA_ASK) {
+            val granted = grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED
+            // No camera allowed: the photo picker, as before.
+            if (!(granted && takePhoto())) openPicker(pickParams)
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     @Deprecated("Activity result API needs AndroidX Activity; this is a plain Activity")
@@ -1214,6 +1260,12 @@ class MainActivity : Activity() {
         if (requestCode == IntentIntegrator.REQUEST_CODE) {
             val text = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)?.contents ?: return
             web.evaluateJavascript("window.__shell&&window.__shell({t:'scanned',text:${JSONObject.quote(text)}})", null)
+        } else if (requestCode == SHOT) {
+            val u = shotUri
+            val f = u?.lastPathSegment?.let { java.io.File(java.io.File(cacheDir, "shots"), it) }
+            files?.onReceiveValue(if (resultCode == RESULT_OK && u != null && f != null && f.length() > 0) arrayOf(u) else null)
+            files = null
+            shotUri = null
         } else if (requestCode == PICK) {
             files?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
             files = null
@@ -1388,6 +1440,8 @@ class MainActivity : Activity() {
         const val START_ORIGIN = "https://$HOST/start/"
         const val START = "${START_ORIGIN}index.html"
         private const val PICK = 42
+        private const val SHOT = 45
+        private const val CAMERA_ASK = 44
 
         /** Links on the waiting screen, caught in shouldOverrideUrlLoading. */
         const val RETRY = "kimem-app://retry"
