@@ -17,6 +17,8 @@ class BootReceiver : BroadcastReceiver() {
         if (main) runCatching { KeepAliveService.start(context) }
         // New orders still buzz the phone before anyone opens Kimem again.
         runCatching { AlertService.start(context) }
+        // Kitchen tickets on a Bluetooth printer next to this device (PrintService).
+        runCatching { PrintService.start(context) }
         // And again within a minute whenever Android closes Kimem later on.
         runCatching { Watchdog.arm(context) }
         runCatching {

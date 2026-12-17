@@ -30,6 +30,7 @@ class Watchdog : BroadcastReceiver() {
             if (!setUp(ctx)) return
             if (LocalServer.chosen(ctx)) runCatching { KeepAliveService.start(ctx) }.onFailure { Log.w(TAG, "watchdog: main: ${it.message}") }
             runCatching { AlertService.start(ctx) }
+            runCatching { PrintService.start(ctx) }
             arm(ctx)
         }
 

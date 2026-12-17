@@ -22,6 +22,7 @@ import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
+import android.webkit.GeolocationPermissions
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -90,6 +91,7 @@ class MainActivity : Activity() {
             setBackgroundColor(BG)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.setGeolocationEnabled(true)
             settings.mediaPlaybackRequiresUserGesture = false
             settings.allowFileAccess = false
             settings.allowContentAccess = false
@@ -181,6 +183,7 @@ class MainActivity : Activity() {
         if (now - alertsAt < 60_000) return
         alertsAt = now
         AlertService.start(this)
+        PrintService.start(this)
         Watchdog.arm(this)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
             !prefs.getBoolean("askedNotify", false) && CookieManager.getInstance().getCookie(AlertService.base(this))?.contains("=") == true) {
@@ -841,6 +844,45 @@ class MainActivity : Activity() {
     inner class Shell {
         private fun ok() = current.startsWith(START_ORIGIN)
 
+        /**
+         * Bluetooth printers paired with this device, for an `app` printer in Settings → Receipts &
+         * printers (src/components/settings/app-printer.tsx). Asks for the Bluetooth permission first.
+         */
+        @android.webkit.JavascriptInterface
+        @SuppressLint("MissingPermission")
+        fun printerList(): String {
+            if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                main.post { requestPermissions(arrayOf(android.Manifest.permission.BLUETOOTH_CONNECT), BT_ASK) }
+                return JSONObject().put("ok", false).put("why", "permission").toString()
+            }
+            val bt = getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
+                ?: return JSONObject().put("ok", false).put("why", "no_bluetooth").toString()
+            if (!bt.isEnabled) {
+                main.post { runCatching { startActivity(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE)) } }
+                return JSONObject().put("ok", false).put("why", "bluetooth_off").toString()
+            }
+            val list = org.json.JSONArray()
+            for (d in runCatching { bt.bondedDevices }.getOrDefault(emptySet())) list.put(JSONObject().put("name", d.name ?: "").put("address", d.address))
+            return JSONObject().put("ok", true).put("devices", list).toString()
+        }
+
+        /** This device prints for that printer from now on (also with the screen off, after a restart). */
+        @android.webkit.JavascriptInterface
+        fun printerAttach(json: String): String {
+            val p = runCatching { JSONObject(json) }.getOrNull() ?: return "bad"
+            if (!p.optString("printerId").matches(Regex("[0-9a-f-]{36}")) || p.optString("address").isEmpty()) return "bad"
+            PrintService.attach(this@MainActivity, p.put("origin", AlertService.base(this@MainActivity)))
+            return "ok"
+        }
+
+        @android.webkit.JavascriptInterface
+        fun printerAttached(): String = org.json.JSONArray(PrintService.attached(this@MainActivity)).toString()
+
+        @android.webkit.JavascriptInterface
+        fun printerDetach(printerId: String) {
+            PrintService.detach(this@MainActivity, printerId)
+        }
+
         /** kimem.app's Notifications panel: "on" when this app may show alerts (AlertService), else "off". */
         @android.webkit.JavascriptInterface
         fun alerts(): String = if (getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()) "on" else "off"
@@ -923,6 +965,21 @@ class MainActivity : Activity() {
             if (!ok()) return
             main.post { openWifi() }
         }
+
+        /**
+         * Where this device is, for clock-in's premises check. The page asks with locate() and reads
+         * location() until it's "ok" or a final state. Pages from the Main come over plain http, where the
+         * web view never gives out the location, so the app finds it itself (17 Dec).
+         */
+        @android.webkit.JavascriptInterface
+        fun locate() {
+            if (!allowed(Uri.parse(current))) return
+            main.post { startLocate() }
+        }
+
+        /** {"state": "ok" | "pending" | "asking" | "denied" | "off" | "timeout" | "none", lat, lng, acc} */
+        @android.webkit.JavascriptInterface
+        fun location(): String = if (allowed(Uri.parse(current))) loc.toString() else "{\"state\":\"none\"}"
 
         @android.webkit.JavascriptInterface
         fun scan() {
@@ -1198,8 +1255,82 @@ class MainActivity : Activity() {
         return here == o || here == BuildConfig.CLOUD
     }
 
+    @Volatile private var loc: JSONObject = JSONObject().put("state", "none")
+    private var locAsked = false
+
+    private fun fixOf(l: android.location.Location) =
+        JSONObject().put("state", "ok").put("lat", l.latitude).put("lng", l.longitude).put("acc", l.accuracy.toDouble()).put("at", l.time)
+
+    /** Keeps the better of two answers: a fresh fix over an old one, then the more accurate. */
+    private fun offer(l: android.location.Location?) {
+        if (l == null) return
+        val cur = loc
+        if (cur.optString("state") == "ok") {
+            val fresher = l.time - cur.optLong("at") > 60_000
+            if (!fresher && l.accuracy >= cur.optDouble("acc", Double.MAX_VALUE)) return
+        }
+        loc = fixOf(l)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startLocate() {
+        if (!hasLocation()) {
+            loc = JSONObject().put("state", "asking")
+            locAsked = true
+            requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), LOCATION_ASK)
+            return
+        }
+        val lm = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        val providers = listOf(android.location.LocationManager.GPS_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER)
+            .filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+        if (providers.isEmpty()) {
+            loc = JSONObject().put("state", "off")
+            return
+        }
+        loc = JSONObject().put("state", "pending")
+        // A fix from the last few minutes answers at once; a fresh one replaces it when it comes.
+        providers.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+            .filter { System.currentTimeMillis() - it.time < 5 * 60_000 }
+            .minByOrNull { it.accuracy }
+            ?.let { offer(it) }
+        for (p in providers) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 30) lm.getCurrentLocation(p, null, mainExecutor) { offer(it) }
+                else @Suppress("DEPRECATION") lm.requestSingleUpdate(p, { l: android.location.Location -> offer(l) }, Looper.getMainLooper())
+            }
+        }
+        main.postDelayed({ if (loc.optString("state") == "pending") loc = JSONObject().put("state", "timeout") }, 25_000)
+    }
+
+    private var geoOrigin: String? = null
+    private var geoCallback: GeolocationPermissions.Callback? = null
+
+    private fun hasLocation() =
+        checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
     /** Photo uploads (menu pictures, receipts): the device's file and camera picker. */
     private inner class Chrome : WebChromeClient() {
+        /**
+         * Clock-in asks where the phone is (the restaurant's premises check). Without this the web view
+         * said no without asking, and nobody could clock in from the app (17 Dec). Only Kimem's own pages
+         * get the location; Android asks the person once.
+         */
+        override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+            if (!allowed(Uri.parse(origin))) {
+                callback.invoke(origin, false, false)
+                return
+            }
+            if (hasLocation()) {
+                callback.invoke(origin, true, false)
+                return
+            }
+            geoCallback?.invoke(geoOrigin, false, false)
+            geoOrigin = origin
+            geoCallback = callback
+            requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), LOCATION_ASK)
+        }
+
         override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
             files?.onReceiveValue(null)
             files = cb
@@ -1246,6 +1377,21 @@ class MainActivity : Activity() {
 
     @Deprecated("Plain Activity")
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == BT_ASK) {
+            // Allowed: the settings page's "Print from this device" works on the next tap.
+            return
+        }
+        if (requestCode == LOCATION_ASK) {
+            // "Approximate" is enough: the premises check allows for it.
+            geoCallback?.invoke(geoOrigin, hasLocation(), false)
+            geoCallback = null
+            geoOrigin = null
+            if (locAsked) {
+                locAsked = false
+                if (hasLocation()) startLocate() else loc = JSONObject().put("state", "denied")
+            }
+            return
+        }
         if (requestCode == CAMERA_ASK) {
             val granted = grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED
             // No camera allowed: the photo picker, as before.
@@ -1442,6 +1588,8 @@ class MainActivity : Activity() {
         private const val PICK = 42
         private const val SHOT = 45
         private const val CAMERA_ASK = 44
+        private const val LOCATION_ASK = 46
+        private const val BT_ASK = 45
 
         /** Links on the waiting screen, caught in shouldOverrideUrlLoading. */
         const val RETRY = "kimem-app://retry"
