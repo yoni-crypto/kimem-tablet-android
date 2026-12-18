@@ -3,6 +3,7 @@ package app.kimem.tablet
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -915,6 +916,66 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------------------------------------
     // The start page's bridge
 
+    private val btFound = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
+    /** Pairing in progress: which PIN was tried (0 = 0000, 1 = 1234). */
+    private val btPins = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    @Volatile private var btScanning = false
+    private var btReceiver: android.content.BroadcastReceiver? = null
+
+    @SuppressLint("MissingPermission")
+    private fun btSeen(d: android.bluetooth.BluetoothDevice) {
+        val name = runCatching { d.name }.getOrNull() ?: ""
+        val major = runCatching { d.bluetoothClass?.majorDeviceClass }.getOrNull()
+        val printer = major == android.bluetooth.BluetoothClass.Device.Major.IMAGING || Regex("print|pos|xp-|rpp|mtp|thermal|yps|bt-?p", RegexOption.IGNORE_CASE).containsMatchIn(name)
+        // Unnamed phones, headphones, TVs: only printers and named devices are worth showing.
+        if (name.isEmpty() && !printer) return
+        if (!printer && major != null && major != android.bluetooth.BluetoothClass.Device.Major.UNCATEGORIZED && major != android.bluetooth.BluetoothClass.Device.Major.MISC) return
+        btFound[d.address] = JSONObject().put("name", name).put("address", d.address).put("printer", printer).put("paired", d.bondState == android.bluetooth.BluetoothDevice.BOND_BONDED)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun listenBluetooth() {
+        if (btReceiver != null) return
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                val d: android.bluetooth.BluetoothDevice? = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(android.bluetooth.BluetoothDevice.EXTRA_DEVICE, android.bluetooth.BluetoothDevice::class.java) else @Suppress("DEPRECATION") i.getParcelableExtra(android.bluetooth.BluetoothDevice.EXTRA_DEVICE)
+                when (i.action) {
+                    android.bluetooth.BluetoothDevice.ACTION_FOUND -> d?.let { btSeen(it) }
+                    android.bluetooth.BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> btScanning = false
+                    android.bluetooth.BluetoothDevice.ACTION_PAIRING_REQUEST -> {
+                        // Receipt printers use a fixed PIN: 0000 on most, 1234 on the rest.
+                        if (d != null && btPins.containsKey(d.address) && i.getIntExtra(android.bluetooth.BluetoothDevice.EXTRA_PAIRING_VARIANT, -1) == android.bluetooth.BluetoothDevice.PAIRING_VARIANT_PIN) {
+                            runCatching { d.setPin((if ((btPins[d.address] ?: 0) == 0) "0000" else "1234").toByteArray()) }
+                        }
+                    }
+                    android.bluetooth.BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
+                        if (d == null || !btPins.containsKey(d.address)) return
+                        val now = i.getIntExtra(android.bluetooth.BluetoothDevice.EXTRA_BOND_STATE, -1)
+                        val before = i.getIntExtra(android.bluetooth.BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, -1)
+                        if (now == android.bluetooth.BluetoothDevice.BOND_BONDED) {
+                            btPins.remove(d.address)
+                            btSeen(d)
+                        } else if (now == android.bluetooth.BluetoothDevice.BOND_NONE && before == android.bluetooth.BluetoothDevice.BOND_BONDING) {
+                            // 0000 didn't work: try 1234 once, then give up (the page says so).
+                            if ((btPins[d.address] ?: 0) == 0) {
+                                btPins[d.address] = 1
+                                main.postDelayed({ runCatching { d.createBond() } }, 600)
+                            } else btPins.remove(d.address)
+                        }
+                    }
+                }
+            }
+        }
+        val f = android.content.IntentFilter().apply {
+            addAction(android.bluetooth.BluetoothDevice.ACTION_FOUND)
+            addAction(android.bluetooth.BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
+            addAction(android.bluetooth.BluetoothDevice.ACTION_PAIRING_REQUEST)
+            addAction(android.bluetooth.BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+        }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, Context.RECEIVER_EXPORTED) else registerReceiver(r, f)
+        btReceiver = r
+    }
+
     inner class Shell {
         private fun ok() = current.startsWith(START_ORIGIN)
 
@@ -938,6 +999,65 @@ class MainActivity : Activity() {
             val list = org.json.JSONArray()
             for (d in runCatching { bt.bondedDevices }.getOrDefault(emptySet())) list.put(JSONObject().put("name", d.name ?: "").put("address", d.address))
             return JSONObject().put("ok", true).put("devices", list).toString()
+        }
+
+        /**
+         * "Find Bluetooth printers": looks for printers nearby (about 12 s), the paired ones included,
+         * so nobody has to go to Android's Bluetooth settings. Results come from [printerFound].
+         */
+        @android.webkit.JavascriptInterface
+        @SuppressLint("MissingPermission")
+        fun printerScan(): String {
+            val need = if (Build.VERSION.SDK_INT >= 31) arrayOf(android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.BLUETOOTH_CONNECT) else arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION)
+            val missing = need.filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+            if (missing.isNotEmpty()) {
+                main.post { requestPermissions(missing.toTypedArray(), BT_ASK) }
+                return JSONObject().put("ok", false).put("why", "permission").toString()
+            }
+            val bt = getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
+                ?: return JSONObject().put("ok", false).put("why", "no_bluetooth").toString()
+            if (!bt.isEnabled) {
+                main.post { runCatching { startActivity(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE)) } }
+                return JSONObject().put("ok", false).put("why", "bluetooth_off").toString()
+            }
+            listenBluetooth()
+            btFound.clear()
+            for (d in runCatching { bt.bondedDevices }.getOrDefault(emptySet())) btSeen(d)
+            runCatching { bt.cancelDiscovery() }
+            btScanning = runCatching { bt.startDiscovery() }.getOrDefault(false)
+            return JSONObject().put("ok", true).toString()
+        }
+
+        /** What the scan found so far: printers first, and whether it's still looking. */
+        @android.webkit.JavascriptInterface
+        fun printerFound(): String {
+            val list = btFound.values.sortedWith(compareByDescending<JSONObject> { it.optBoolean("printer") }.thenByDescending { it.optBoolean("paired") }.thenBy { it.optString("name") })
+            return JSONObject().put("scanning", btScanning).put("devices", org.json.JSONArray(list)).toString()
+        }
+
+        /** Pair with a printer from the scan, in the app. The PIN (0000, then 1234) is given by itself. */
+        @android.webkit.JavascriptInterface
+        @SuppressLint("MissingPermission")
+        fun printerPair(address: String): String {
+            val bt = getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter ?: return "no_bluetooth"
+            val d = runCatching { bt.getRemoteDevice(address) }.getOrNull() ?: return "bad"
+            if (d.bondState == android.bluetooth.BluetoothDevice.BOND_BONDED) return "paired"
+            listenBluetooth()
+            runCatching { bt.cancelDiscovery() }
+            btPins[address] = 0
+            return if (runCatching { d.createBond() }.getOrDefault(false)) "pairing" else "failed"
+        }
+
+        /** "paired", "pairing" or "none" for one printer. */
+        @android.webkit.JavascriptInterface
+        @SuppressLint("MissingPermission")
+        fun printerBond(address: String): String {
+            val bt = getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter ?: return "none"
+            return when (runCatching { bt.getRemoteDevice(address).bondState }.getOrDefault(0)) {
+                android.bluetooth.BluetoothDevice.BOND_BONDED -> "paired"
+                android.bluetooth.BluetoothDevice.BOND_BONDING -> "pairing"
+                else -> if (btPins.containsKey(address)) "pairing" else "none"
+            }
         }
 
         /** This device prints for that printer from now on (also with the screen off, after a restart). */
@@ -1644,6 +1764,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        btReceiver?.let { runCatching { unregisterReceiver(it) } }
+        btReceiver = null
         runCatching { (getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).unregisterNetworkCallback(netCallback) }
         main.removeCallbacks(netChanged)
         stopHealth()
