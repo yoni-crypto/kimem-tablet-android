@@ -258,11 +258,12 @@ class MainActivity : Activity() {
      * the staff stay signed in. Cookies belong to an address, so before 1.47 everyone on that device had
      * to sign in again.
      */
-    private fun carryCookies(from: String, to: String) {
+    /** Cookies from one origin to another; `only`: just these names (a sign-in on the other side is kept). */
+    private fun carryCookies(from: String, to: String, only: Set<String>? = null) {
         if (from == to) return
         val cm = CookieManager.getInstance()
         val all = cm.getCookie(from) ?: return
-        for (c in all.split(";").map { it.trim() }.filter { it.contains('=') }) cm.setCookie(to, "$c; Path=/; Max-Age=31536000")
+        for (c in all.split(";").map { it.trim() }.filter { it.contains('=') && (only == null || it.substringBefore('=') in only) }) cm.setCookie(to, "$c; Path=/; Max-Age=31536000")
         cm.flush()
     }
 
@@ -284,6 +285,17 @@ class MainActivity : Activity() {
         val m = joinOrigin() ?: return null
         val cloud = BuildConfig.CLOUD
         val st = if (o == m && !okHere) null else get("$m/api/box/local/status", 3000)?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf { it.optBoolean("box") }
+        // Two Mains at the branch (docs/TABLET.md): this one is the spare now. Follow the one running
+        // the restaurant, on this Wi-Fi, by itself; staff sign in once there.
+        if (st != null && st.optString("mode") != "active") {
+            val other = st.optJSONObject("main")
+            val at = other?.let { reachableMain(it) }
+            if (other != null && at != null) {
+                prefs.edit().putString("mainHost", at.first).putInt("mainPort", at.second).putString("mainId", other.optString("id")).putBoolean("mainActive", true).apply()
+                if (o == m) main.post { tell("Kimem moved to the restaurant's other Main tablet. Sign in again if asked."); reloadPage() }
+                return m
+            }
+        }
         if (st != null) prefs.edit().putBoolean("mainActive", st.optString("mode") == "active").apply()
         val active = prefs.getBoolean("mainActive", true)
         return when {
@@ -298,6 +310,68 @@ class MainActivity : Activity() {
             // minutes; meanwhile the Main's pages say so.
             else -> m
         }
+    }
+
+    /**
+     * The branch's running Main, from what kimem.app told the spare ({ id, addresses, port }): the
+     * first address that answers as that Main, running the restaurant. Null: not reachable now.
+     */
+    private fun reachableMain(m: JSONObject): Pair<String, Int>? {
+        val id = m.optString("id")
+        val port = m.optInt("port", LocalServer.PORT)
+        val list = m.optJSONArray("addresses") ?: return null
+        val mine = Discovery.localAddresses().toSet()
+        for (i in 0 until list.length()) {
+            val host = list.optString(i)
+            if (host.isEmpty() || host in mine) continue
+            val st = get("${Net.base(host, port)}/api/box/local/status", 2500)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: continue
+            if (st.optBoolean("box") && st.optString("mode") == "active" && (id.isEmpty() || st.optString("boxId") == id)) return host to port
+        }
+        return null
+    }
+
+    /** Checks in a row that the running Main couldn't be reached, while this tablet is the spare. */
+    private var spareMisses = 0
+
+    /**
+     * Two Mains (docs/TABLET.md): while this tablet is the spare, its screen shows the running Main's
+     * pages (through Proxy, like a joined device), so it works like any other tablet; when it runs the
+     * restaurant again, its own. Kimem keeps running here either way (a full copy, ready to swap).
+     * Null: stay where we are.
+     */
+    private fun mainTarget(o: String): String? {
+        val local = LocalServer.ORIGIN
+        val st = get("$local/api/box/local/status", 3000)?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf { it.optBoolean("box") && it.optBoolean("paired") } ?: return null
+        val spare = st.optString("duty") == "spare" && st.optString("mode") != "active" && st.optString("mode") != "activating"
+        if (!spare) {
+            spareMisses = 0
+            return local
+        }
+        val other = st.optJSONObject("main")
+        val at = other?.let { reachableMain(it) }
+        if (other == null || at == null) {
+            // A blip isn't a reason to change screens: back to this tablet's own pages after ~30 s.
+            if (o == local) return null
+            return if (++spareMisses >= 4) local else null
+        }
+        spareMisses = 0
+        prefs.edit().putString("mainHost", at.first).putInt("mainPort", at.second).putString("mainId", other.optString("id")).apply()
+        return Proxy.ORIGIN
+    }
+
+    /** A Main tablet moving between its own pages and the running Main's (it became the spare, or the Main again). */
+    private fun mainUse(to: String) {
+        val from = origin
+        val path = from?.takeIf { current.startsWith(it) }?.let { current.removePrefix(it) }?.takeIf { it.startsWith("/app") } ?: "/app"
+        // The tablet's "shared" setting (kimem_device) lives in its cookies: it comes along both ways.
+        if (from != null && from != to) carryCookies(from, to, setOf("kimem_device", "kimem-lang"))
+        origin = to
+        misses = 0
+        lost = false
+        hideBar()
+        rememberLang()
+        if (from != null && from != to) tell(if (to == Proxy.ORIGIN) "This tablet is the spare now. It shows the Main's screens; sign in again if asked." else "This tablet is the Main now.")
+        open(to + path)
     }
 
     /** On kimem.app because it covered for a silent Main (says "The Main is back" when it returns). */
@@ -443,11 +517,11 @@ class MainActivity : Activity() {
                 Thread {
                     if (mode == "join") Net.pagesOnWifi(false)
                     val ok = get("$o/api/ready", 4000) != null
-                    val to = if (mode == "join") joinTarget(o, ok) else null
+                    val to = if (mode == "join") joinTarget(o, ok) else if (mode == "main") mainTarget(o) else null
                     val lan = mode != "main" || Discovery.localAddresses().isNotEmpty()
                     main.post {
                         if (origin != o) return@post
-                        if (to != null && to != o) return@post joinUse(to)
+                        if (to != null && to != o) return@post if (mode == "main") mainUse(to) else joinUse(to)
                         if (noLan == lan) {
                             noLan = !lan
                             if (noLan) showBar() else hideBar()
@@ -1645,6 +1719,9 @@ class MainActivity : Activity() {
                 "Can't reach the Main. Working on kimem.app for now; nothing is lost." to "ዋናውን ማግኘት አልተቻለም። ለጊዜው በ kimem.app ላይ እየሠራ ነው፤ ምንም አይጠፋም።",
                 "The Main is back. Working on it again." to "ዋናው ተመልሷል። እንደገና በእሱ ላይ እየሠራ ነው።",
                 "Internet is back. Working on kimem.app again." to "ኢንተርኔት ተመልሷል። እንደገና በ kimem.app ላይ እየሠራ ነው።",
+                "Kimem moved to the restaurant's other Main tablet. Sign in again if asked." to "Kimem ወደ ምግብ ቤቱ ሌላኛው ዋና ታብሌት ተዛውሯል። ከተጠየቁ እንደገና ይግቡ።",
+                "This tablet is the spare now. It shows the Main's screens; sign in again if asked." to "ይህ ታብሌት አሁን ተጠባባቂ ነው። የዋናውን ስክሪኖች ያሳያል፤ ከተጠየቁ እንደገና ይግቡ።",
+                "This tablet is the Main now." to "ይህ ታብሌት አሁን ዋናው ነው።",
                 "No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot." to "ኢንተርኔት የለም። የምግብ ቤቱን ዋና ታብሌት እየፈለግን ነው… ዋይፋዩ ከጠፋ እዚህ ይንኩና የዋናውን ሆትስፖት ይቀላቀሉ።",
                 "This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot." to "ይህ መሣሪያ ዋይፋይ ላይ አይደለም። እዚህ ይንኩና የምግብ ቤቱን ዋይፋይ ወይም የዋናውን ሆትስፖት ይቀላቀሉ።",
                 "Can't reach the Main. Looking for it on this Wi-Fi… Tap to find it or scan its QR code." to "ዋናውን ማግኘት አልተቻለም። በዚህ ዋይፋይ ላይ እየፈለግነው ነው… ለማግኘት ወይም QR ኮዱን ለመቃኘት ይንኩ።",
@@ -1692,6 +1769,9 @@ class MainActivity : Activity() {
                 "Can't reach the Main. Working on kimem.app for now; nothing is lost." to "Isa Ijoo argachuun hin danda'amne. Yeroof kimem.app irratti hojjechaa jira; homtuu hin badu.",
                 "The Main is back. Working on it again." to "Isni Ijoo deebi'eera. Ammas isa irratti hojjechaa jira.",
                 "Internet is back. Working on kimem.app again." to "Interneetiin deebi'eera. Ammas kimem.app irratti hojjechaa jira.",
+                "Kimem moved to the restaurant's other Main tablet. Sign in again if asked." to "Kimem gara taabileetii Ijoo biraa mana nyaataa jijjiirameera. Yoo gaafatamte, irra deebi'ii seeni.",
+                "This tablet is the spare now. It shows the Main's screens; sign in again if asked." to "Taabileetiin kun amma kan qophaa'aa dha. Iskiriinii Isa Ijoo agarsiisa; yoo gaafatamte, irra deebi'ii seeni.",
+                "This tablet is the Main now." to "Taabileetiin kun amma Isa Ijoo dha.",
                 "No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot." to "Interneetiin hin jiru. Taabileetii Ijoo mana nyaataa barbaadaa jirra… Wi-Fi'n yoo dhaame, as tuqiitii hotspot Isa Ijoo seenaa.",
                 "This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot." to "Meeshaan kun Wi-Fi irra hin jiru. As tuqiitii Wi-Fi mana nyaataa ykn hotspot Isa Ijoo seenaa.",
                 "Can't reach the Main. Looking for it on this Wi-Fi… Tap to find it or scan its QR code." to "Isa Ijoo argachuun hin danda'amne. Wi-Fi kana irratti barbaadaa jirra… Argachuuf ykn QR koodii isaa iskaanii gochuuf tuqi.",
@@ -1739,6 +1819,9 @@ class MainActivity : Activity() {
                 "Can't reach the Main. Working on kimem.app for now; nothing is lost." to "ነቲ ቀንዲ ምርካብ ኣይተኻእለን። ንሕጂ ኣብ kimem.app ይሰርሕ ኣሎ፤ ዋላ ሓንቲ ኣይጠፍእን።",
                 "The Main is back. Working on it again." to "እቲ ቀንዲ ተመሊሱ። ከም ብሓድሽ ኣብኡ ይሰርሕ ኣሎ።",
                 "Internet is back. Working on kimem.app again." to "ኢንተርነት ተመሊሱ። ደጊም ኣብ kimem.app ይሰርሕ ኣሎ።",
+                "Kimem moved to the restaurant's other Main tablet. Sign in again if asked." to "Kimem ናብቲ ካልኣይ ቀንዲ ታብሌት ቤት መግቢ ተቐይሩ። እንተተሓቲትኩም ደጊምኩም እተዉ።",
+                "This tablet is the spare now. It shows the Main's screens; sign in again if asked." to "እዚ ታብሌት ሕጂ ተጠባባቒ እዩ። ስክሪናት እቲ ቀንዲ የርኢ፤ እንተተሓቲትኩም ደጊምኩም እተዉ።",
+                "This tablet is the Main now." to "እዚ ታብሌት ሕጂ እቲ ቀንዲ እዩ።",
                 "No internet. Looking for the restaurant's Main tablet… If the Wi-Fi is off, tap here and join the Main's hotspot." to "ኢንተርነት የለን። ነቲ ቀንዲ ታብሌት ቤት መግቢ ንደልዮ ኣለና… ዋይፋይ እንተጠፊኡ ኣብዚ ጠውቑ እሞ ሆትስፖት እቲ ቀንዲ ተጸንበሩ።",
                 "This device isn't on Wi-Fi. Tap here, then join the restaurant's Wi-Fi or the Main's hotspot." to "እዚ መሳርሒ ኣብ ዋይፋይ የለን። ኣብዚ ጠውቑ፡ ድሕሪኡ ምስ ዋይፋይ ቤት መግቢ ወይ ሆትስፖት እቲ ቀንዲ ተራኸቡ።",
                 "Can't reach the Main. Looking for it on this Wi-Fi… Tap to find it or scan its QR code." to "ነቲ ቀንዲ ክንረኽቦ ኣይከኣልናን። ኣብዚ ዋይፋይ ንደልዮ ኣለና… ንምርካቡ ወይ QR ኮዱ ንምንባብ ጠውቑ።",

@@ -216,9 +216,9 @@ class AlertService : Service() {
         }
 
         private val TEXT = mapOf(
-            "on" to mapOf("en" to "Kimem: you'll get new orders here", "am" to "ኪሜም: አዲስ ትዕዛዞች እዚህ ይደርስዎታል", "om" to "Kimem: ajajni haaraan asitti isin ga'a", "ti" to "ኪሜም: ሓደሽቲ ትእዛዛት ኣብዚ ይበጽሑኹም"),
+            "on" to mapOf("en" to "Kimem: you'll get new orders here", "am" to "ቅመም: አዲስ ትዕዛዞች እዚህ ይደርስዎታል", "om" to "Kimem: ajajni haaraan asitti isin ga'a", "ti" to "ቅመም: ሓደሽቲ ትእዛዛት ኣብዚ ይበጽሑኹም"),
             "channel" to mapOf("en" to "Orders and alerts", "am" to "ትዕዛዞች እና ማሳወቂያዎች", "om" to "Ajajaa fi beeksisa", "ti" to "ትእዛዛትን መተሓሳሰብታትን"),
-            "quiet" to mapOf("en" to "Kimem listening", "am" to "ኪሜም እየጠበቀ ነው", "om" to "Kimem dhaggeeffachaa jira", "ti" to "ኪሜም ይጽበ ኣሎ"),
+            "quiet" to mapOf("en" to "Kimem listening", "am" to "ቅመም እየጠበቀ ነው", "om" to "Kimem dhaggeeffachaa jira", "ti" to "ቅመም ይጽበ ኣሎ"),
             "updates" to mapOf("en" to "App updates", "am" to "የመተግበሪያ ማሻሻያዎች", "om" to "Fooyya'iinsa appii", "ti" to "ምምሕያሽ ኣፕ"),
             "update" to mapOf("en" to "A Kimem update is ready", "am" to "አዲስ የቅመም ማሻሻያ ዝግጁ ነው", "om" to "Fooyya'iinsi Kimem qophaa'eera", "ti" to "ሓድሽ ምምሕያሽ ቅመም ድሉው እዩ"),
             "updateBody" to mapOf("en" to "Tap to install.", "am" to "ለመጫን ይንኩ።", "om" to "Fe'uuf tuqi.", "ti" to "ንምጽዓን ጠውቑ።"),
