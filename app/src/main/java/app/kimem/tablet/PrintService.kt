@@ -120,6 +120,7 @@ class PrintService : Service() {
     private fun why(e: Throwable): String {
         val m = e.message ?: ""
         return when {
+            e is java.net.ConnectException || e is java.net.SocketTimeoutException || e is java.net.NoRouteToHostException -> "The printer didn't answer over Wi-Fi. Is it on, with paper, on the same Wi-Fi as this device?"
             e is SecurityException -> "Kimem may not use Bluetooth. Open Kimem and allow it."
             m.contains("bluetooth off", true) -> "Bluetooth is off on the device that prints"
             else -> "The printer didn't answer. Is it on, with paper, and near the device?"
@@ -144,6 +145,15 @@ class PrintService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun send(address: String, bytes: ByteArray) {
+        // A Wi-Fi printer (its IP address): raw on port 9100, the same picture as over Bluetooth.
+        if (IP.matches(address)) {
+            java.net.Socket().use { s ->
+                s.connect(java.net.InetSocketAddress(address, 9100), 5_000)
+                s.soTimeout = 10_000
+                write(s.getOutputStream(), bytes)
+            }
+            return
+        }
         val bt = getSystemService(BluetoothManager::class.java)?.adapter ?: error("no bluetooth")
         if (!bt.isEnabled) error("bluetooth off")
         var s = sockets[address]
@@ -196,6 +206,7 @@ class PrintService : Service() {
 
     companion object {
         const val TAG = "Kimem"
+        val IP = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
         private const val CHANNEL = "printer"
         private const val ONGOING = 3
         private val SPP: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")

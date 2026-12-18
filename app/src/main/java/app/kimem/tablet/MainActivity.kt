@@ -920,6 +920,8 @@ class MainActivity : Activity() {
     /** Pairing in progress: which PIN was tried (0 = 0000, 1 = 1234). */
     private val btPins = java.util.concurrent.ConcurrentHashMap<String, Int>()
     @Volatile private var btScanning = false
+    private val wifiFound = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
+    @Volatile private var wifiScanning = false
     private var btReceiver: android.content.BroadcastReceiver? = null
 
     @SuppressLint("MissingPermission")
@@ -1027,6 +1029,45 @@ class MainActivity : Activity() {
             btScanning = runCatching { bt.startDiscovery() }.getOrDefault(false)
             return JSONObject().put("ok", true).toString()
         }
+
+        /**
+         * "Find Wi-Fi printers": this phone tries every address on its Wi-Fi for a receipt printer
+         * (port 9100), about 5 s. Works with no Main; results from [printerWifiFound].
+         */
+        @android.webkit.JavascriptInterface
+        fun printerWifiScan(): String {
+            if (wifiScanning) return JSONObject().put("ok", true).toString()
+            val mine = runCatching { java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces()) }.getOrDefault(emptyList())
+                .filter { runCatching { it.isUp && !it.isLoopback }.getOrDefault(false) }
+                .flatMap { java.util.Collections.list(it.inetAddresses) }
+                .filterIsInstance<java.net.Inet4Address>()
+                .filter { it.isSiteLocalAddress }
+                .map { it.hostAddress ?: "" }
+                .filter { it.isNotEmpty() }
+            if (mine.isEmpty()) return JSONObject().put("ok", false).put("why", "no_wifi").toString()
+            wifiFound.clear()
+            wifiScanning = true
+            Thread {
+                val pool = java.util.concurrent.Executors.newFixedThreadPool(64)
+                for (base in mine.map { it.substringBeforeLast('.') }.distinct()) for (i in 1..254) {
+                    val ip = "$base.$i"
+                    if (ip in mine) continue
+                    pool.submit {
+                        runCatching {
+                            java.net.Socket().use { it.connect(java.net.InetSocketAddress(ip, 9100), 700) }
+                            wifiFound[ip] = JSONObject().put("name", ip).put("address", ip).put("printer", true).put("paired", true)
+                        }
+                    }
+                }
+                pool.shutdown()
+                runCatching { pool.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS) }
+                wifiScanning = false
+            }.start()
+            return JSONObject().put("ok", true).put("wifi", org.json.JSONArray(mine.map { it.substringBeforeLast('.') + ".x" }.distinct())).toString()
+        }
+
+        @android.webkit.JavascriptInterface
+        fun printerWifiFound(): String = JSONObject().put("scanning", wifiScanning).put("devices", org.json.JSONArray(wifiFound.values.sortedBy { it.optString("address") })).toString()
 
         /** What the scan found so far: printers first, and whether it's still looking. */
         @android.webkit.JavascriptInterface
