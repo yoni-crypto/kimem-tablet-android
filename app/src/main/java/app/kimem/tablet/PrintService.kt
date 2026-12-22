@@ -43,9 +43,9 @@ class PrintService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Printer", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
+        if (Compat.channels) nm.createNotificationChannel(NotificationChannel(CHANNEL, "Printer", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
         val names = attached(this).joinToString(", ") { it.optString("printerName") }
-        val n = Notification.Builder(this, CHANNEL)
+        val n = Compat.note(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle("Kimem prints here")
             .setContentText(names)
@@ -237,7 +237,7 @@ class PrintService : Service() {
 
         fun start(ctx: Context) {
             if (attached(ctx).isEmpty()) return
-            runCatching { ctx.startForegroundService(Intent(ctx, PrintService::class.java)) }
+            runCatching { Compat.startService(ctx, Intent(ctx, PrintService::class.java)) }
                 .onFailure { Log.w(TAG, "print: could not start: ${it.message}") }
         }
 

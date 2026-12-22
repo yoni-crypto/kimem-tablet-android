@@ -28,7 +28,7 @@ class KeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel), NotificationManager.IMPORTANCE_LOW))
+        if (Compat.channels) nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel), NotificationManager.IMPORTANCE_LOW))
         val n = notification(addresses())
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) else startForeground(1, n)
         watchAddress()
@@ -79,7 +79,7 @@ class KeepAliveService : Service() {
         val tap = Intent(this, MainActivity::class.java).putExtra(OPEN_BOX, true).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val open = PendingIntent.getActivity(this, 0, tap, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val text = if (addr.isEmpty()) t("No Wi-Fi: turn on this device's hotspot so the others can join.") else "${t("Staff join at")} $addr · ${t("Tap for the QR code.")}"
-        return Notification.Builder(this, CHANNEL)
+        return Compat.note(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(t("Kimem is running here (the Main)"))
             .setContentText(text)
@@ -179,7 +179,7 @@ class KeepAliveService : Service() {
         )
 
         fun start(context: Context) {
-            context.startForegroundService(Intent(context, KeepAliveService::class.java))
+            Compat.startService(context, Intent(context, KeepAliveService::class.java))
         }
 
         /** This device stopped being the Main: no notification, no locks, no announcing. */

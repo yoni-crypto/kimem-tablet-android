@@ -257,7 +257,7 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
         fun notifyReady(ctx: Context) {
             runCatching {
                 val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
-                nm.createNotificationChannel(android.app.NotificationChannel(CHANNEL, AlertService.say(ctx, "updates"), android.app.NotificationManager.IMPORTANCE_DEFAULT))
+                if (Compat.channels) nm.createNotificationChannel(android.app.NotificationChannel(CHANNEL, AlertService.say(ctx, "updates"), android.app.NotificationManager.IMPORTANCE_DEFAULT))
                 val main = ctx.getSharedPreferences("app", Context.MODE_PRIVATE).getString("mode", "") == "main"
                 val open = android.app.PendingIntent.getActivity(
                     ctx, 9,
@@ -265,7 +265,7 @@ class Updater(private val context: Context, private val ready: () -> Unit) {
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
                 )
                 val body = AlertService.say(ctx, if (main) "updateMain" else "updateBody")
-                val n = android.app.Notification.Builder(ctx, CHANNEL)
+                val n = Compat.note(ctx, CHANNEL)
                     .setSmallIcon(R.drawable.ic_notify)
                     .setContentTitle(AlertService.say(ctx, "update"))
                     .setContentText(body)

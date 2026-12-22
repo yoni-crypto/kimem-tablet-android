@@ -106,6 +106,12 @@ class MainActivity : Activity() {
             overScrollMode = View.OVER_SCROLL_NEVER
             addJavascriptInterface(Shell(), "KimemShell")
             webViewClient = Client()
+            // A download of the Kimem app inside Kimem goes to this app's own updater, not to Downloads.
+            setDownloadListener { url, _, _, mime, _ ->
+                if (mime == "application/vnd.android.package-archive" || url.substringBefore('?').endsWith(".apk")) {
+                    if (updater.pendingApk > 0) installApk() else checkUpdateNow()
+                }
+            }
             webChromeClient = Chrome()
         }
         CookieManager.getInstance().setAcceptCookie(true)
@@ -1360,6 +1366,8 @@ class MainActivity : Activity() {
 
     /** 64-bit with the runtime inside (or the small app, which gets it), and memory for the database and the server (3 GB, a little less is reported). */
     private fun canBeMain(): Boolean {
+        // The Main's runtime and database need Android 8 or newer; older phones can still join.
+        if (Build.VERSION.SDK_INT < 26) return false
         val m = ActivityManager.MemoryInfo().also { (getSystemService(ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it) }
         // A "3 GB" device reports about 2.6-2.8 GB (the Galaxy Tab A7 2.64 GB, and it runs the Main fine
         // with ~250 MB); a "2 GB" one about 1.8 GB.
@@ -1420,6 +1428,11 @@ class MainActivity : Activity() {
                 }
                 if (mode != "main") return false
                 view.loadUrl(LocalServer.ORIGIN + (u.encodedPath ?: "/") + (u.encodedQuery?.let { "?$it" } ?: ""))
+                return true
+            }
+            // A link to the Kimem app itself: this app updates itself (no copy in Downloads, no "problem parsing").
+            if ((u.path ?: "").endsWith(".apk")) {
+                if (updater.pendingApk > 0) installApk() else checkUpdateNow()
                 return true
             }
             // Anything else (a receipt link, WhatsApp, a map) opens outside Kimem.

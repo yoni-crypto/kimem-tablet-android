@@ -41,7 +41,7 @@ class AlertService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         channels(this)
-        val n = Notification.Builder(this, QUIET)
+        val n = Compat.note(this, QUIET)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(say(this, "on"))
             .setContentIntent(open(this, null, 0))
@@ -135,7 +135,7 @@ class AlertService : Service() {
         val tag = j.optString("tag")
         val id = tag.hashCode() and 0x7fffffff
         val href = j.optString("href").takeIf { it.startsWith("/") }
-        val n = Notification.Builder(this, ALERTS)
+        val n = Compat.note(this, ALERTS, high = true)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(j.optString("title"))
             .setContentText(j.optString("body"))
@@ -172,7 +172,7 @@ class AlertService : Service() {
 
         fun start(ctx: Context) {
             if (CookieManager.getInstance().getCookie(base(ctx)).isNullOrEmpty()) return
-            runCatching { ctx.startForegroundService(Intent(ctx, AlertService::class.java)) }
+            runCatching { Compat.startService(ctx, Intent(ctx, AlertService::class.java)) }
                 .onFailure { Log.w(TAG, "alerts: could not start: ${it.message}") }
         }
 
@@ -196,6 +196,7 @@ class AlertService : Service() {
         }
 
         fun channels(ctx: Context) {
+            if (!Compat.channels) return
             val nm = ctx.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(ALERTS, say(ctx, "channel"), NotificationManager.IMPORTANCE_HIGH).apply {
                 enableVibration(true)

@@ -18,7 +18,7 @@ android {
 
     defaultConfig {
         applicationId = "app.kimem.tablet"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 35
         versionCode = build
         versionName = version
