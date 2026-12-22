@@ -555,7 +555,11 @@ class MainActivity : Activity() {
      */
     private val netChanged = Runnable {
         if (isDestroyed) return@Runnable
-        if (mode == "join") Net.pagesOnWifi(false)
+        if (mode == "join") {
+            Net.pagesOnWifi(false)
+            // Connections opened on the old network would hold the screen until they time out.
+            Thread { Proxy.networkChanged() }.start()
+        }
         apart = false
         guessApart = false
         discovery.restart()
@@ -617,6 +621,21 @@ class MainActivity : Activity() {
             return
         }
         misses++
+        // Still stuck on Wi-Fi: do by itself what staff did by hand (Wi-Fi off and on, close and open
+        // the app). After ~45 s every connection and the search start again from scratch; after ~2
+        // minutes the screen starts again too, as if the app had just been opened.
+        if (mode == "join" && !offWifi()) {
+            if (misses == 15) {
+                Thread { Proxy.networkChanged() }.start()
+                discovery.restart()
+                reloadPage()
+            }
+            if (misses == 40) {
+                misses = 0
+                recreate()
+                return
+            }
+        }
         if (misses >= 2 && !lost) {
             lost = true
             showBar()

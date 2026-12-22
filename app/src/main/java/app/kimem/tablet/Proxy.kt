@@ -162,18 +162,49 @@ object Proxy {
         relay(req, out)
     }
 
+    /** Connections to the Main in use right now, so a Wi-Fi change can cut them all at once. */
+    private val open = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Socket, Boolean>())
+
+    /**
+     * The Wi-Fi changed (dropped and came back, the router restarted, the Main's hotspot came): every
+     * connection to the Main on the old network is dead but doesn't know it, and each one held a page
+     * request until its timeout. The screen opens only a few at a time, so a handful of those left it
+     * white until the app was closed (21 Dec, Summit). Cut them now; the next requests open new ones,
+     * and the Main is checked again at once.
+     */
+    fun networkChanged() {
+        for (s in open.toList()) runCatching { s.close() }
+        open.clear()
+        lanOk = false
+    }
+
     /** Over the Wi-Fi: the request as it came (closing after one answer), the answer byte for byte. */
     private fun pipe(req: Req, lan: Socket, out: OutputStream) {
-        lan.soTimeout = 70_000 // the live stream pings every 25 s
+        // The live stream pings every 25 s; a page or a button answers in seconds, so 20 s of silence
+        // there means the connection is dead, not slow.
+        val live = req.path.startsWith("/api/live/stream")
+        lan.soTimeout = if (live) 70_000 else 20_000
+        open += lan
+        try { pipeBody(req, lan, out, live) } finally { open -= lan }
+    }
+
+    private fun pipeBody(req: Req, lan: Socket, out: OutputStream, live: Boolean) {
         val o = lan.getOutputStream()
         o.write(req.head)
         req.body?.let { o.write(it) }
         o.flush()
         val buf = ByteArray(16 * 1024)
         val i = lan.getInputStream()
+        var got = false
         while (true) {
-            val n = i.read(buf)
+            val n = try { i.read(buf) } catch (e: java.net.SocketTimeoutException) {
+                // No answer at all: the Main is gone from this Wi-Fi. Say so, so the next request tries
+                // kimem.app at once instead of waiting here again.
+                if (!got && !live) lanOk = false
+                throw e
+            }
             if (n < 0) break
+            got = true
             out.write(buf, 0, n)
             out.flush()
         }
