@@ -27,8 +27,20 @@ object Net {
         return runCatching { c.allNetworks.mapNotNull { n -> c.getNetworkCapabilities(n)?.let { n to it } } }.getOrDefault(emptyList())
     }
 
-    /** The Wi-Fi this device is on (the restaurant's, or the Main's hotspot), internet or not. */
-    fun wifi(): Network? = all().firstOrNull { it.second.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || it.second.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) }?.first
+    /**
+     * The Wi-Fi this device is on (the restaurant's, or the Main's hotspot), internet or not. Never the
+     * phone's Wi-Fi Direct link: Samsung keeps an empty one up for Quick Share / Smart View, it also counts
+     * as Wi-Fi, and when it came first every request to the Main went nowhere ("Summit isn't answering"
+     * on an A50 at Summit, 25 Dec, while the phone itself reached the Main fine). The one with an address wins.
+     */
+    fun wifi(): Network? {
+        val c = cm ?: return null
+        val wifis = all().filter {
+            (it.second.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || it.second.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) &&
+                !it.second.hasCapability(NetworkCapabilities.NET_CAPABILITY_WIFI_P2P)
+        }
+        return (wifis.firstOrNull { n -> runCatching { c.getLinkProperties(n.first)?.linkAddresses?.isNotEmpty() == true }.getOrDefault(false) } ?: wifis.firstOrNull())?.first
+    }
 
     /** A network that really reaches the internet (Android checked it), for kimem.app. */
     fun internet(): Network? = all().firstOrNull { it.second.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) }?.first
@@ -72,13 +84,7 @@ object Net {
     fun withZone(host: String): String {
         val h = host.removeSurrounding("[", "]")
         if (!h.contains(':') || h.contains('%') || !Regex("^fe[89ab]", RegexOption.IGNORE_CASE).containsMatchIn(h)) return h
-        val zone = runCatching {
-            val c = cm
-            c?.allNetworks?.firstOrNull { n ->
-                val cap = c.getNetworkCapabilities(n)
-                cap != null && (cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || cap.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
-            }?.let { c.getLinkProperties(it)?.interfaceName }
-        }.getOrNull() ?: runCatching {
+        val zone = runCatching { wifi()?.let { cm?.getLinkProperties(it)?.interfaceName } }.getOrNull() ?: runCatching {
             NetworkInterface.getNetworkInterfaces().toList()
                 .firstOrNull { it.isUp && !it.isLoopback && (it.name.startsWith("wlan") || it.name.startsWith("eth")) }
                 ?.name
